@@ -236,6 +236,28 @@ The train/test split is seeded and stratified by class at the 30-frame track
 level, so adjacent frames cannot appear in both splits. This is a new split
 within the supplied training subset; no separate official test files are used.
 
+Optional sign cropping is controlled by `ROI: true` / `ROI: false` in
+`configs/enrc_gtsrb.yml`, or by `--ROI true` / `--ROI false` on the training
+command line (the command-line value takes precedence). The default is false.
+For example:
+
+```bash
+python train.py --config_args_path configs/enrc_gtsrb.yml --ROI true
+```
+
+With ROI enabled, each class directory must contain its official
+`GT-xxxxx.csv`, with `Filename;Width;Height;Roi.X1;Roi.Y1;Roi.X2;Roi.Y2;ClassId`
+columns. Images are matched by filename stem, so `.ppm` annotations also match
+the preferred `.png` images. Coordinates are scaled independently from the CSV
+width/height to the actual image width/height, rounded outward, cropped, then
+resized to 32x32 using the existing bilinear interpolation. The annotated
+bottom-right pixel is included. No additional margin or padding is applied.
+Missing or invalid annotations raise an error rather than silently skipping
+cropping. Cropped data uses a separate cache keyed by the CSV contents; the
+uncropped cache and track split are preserved. Saved checkpoints record `ROI`,
+and model loading, clustering evaluation, and reconstruction/example plots
+automatically reuse it. Older checkpoints without `ROI` use uncropped data.
+
 Submit the three-seed training array with
 `sbatch run_ENRCgtsrb_3seed.sh`. To evaluate checkpoints, set
 `SEED0_PATH`, `SEED1_PATH`, and `SEED2_PATH` to their `save_dict.pt` files and

@@ -9,7 +9,7 @@ from sklearn.mixture import GaussianMixture
 import abc
 
 from utils import softplus_inverse_numpy  #  build_fc_network, build_cnn_network, softplus_inverse,
-from conv_vlae import CONVvlaeEncoderCelebA, CONVvlaeDecoderCelebA
+from conv_vlae import CONVvlaeEncoderCelebA, CONVvlaeDecoderCelebA, GTSRBColorDecoder
 from models_fc import FCsharedEncoder, FCSharedDecoder, FCseparateEncoders, FCvlaeEncoder, FCvlaeDecoder
 from typing import List
 
@@ -24,7 +24,7 @@ class MFCVAE(nn.Module):
                  fix_pi_p_c: bool = False, facet_to_fix_pi_p_c: str = "all",
                  n_batches_fade_in: int = 15000, gamma_kl_z_pretrain: float = 0.0, gamma_kl_c_pretrain: float = 0.0,
                  do_progressive_training: bool = True, fixed_var_init: float = 0.01,
-                 activation: str = 'relu', do_fc_batch_norm: bool = False):
+                 activation: str = 'relu', do_fc_batch_norm: bool = False, gtsrb_color_decoder=None):
         """
         Initialize MFCVAE model.
 
@@ -54,6 +54,7 @@ class MFCVAE(nn.Module):
            fixed_var_init: Whether to initialise p(z) with fixed variances.
            activation: activation function to use in all fc and conv layers.
            do_fc_batch_norm: whether to have a batch norm layer in the build_fc_network(...) network function or not.
+           gtsrb_color_decoder: Optional palette source, 'continuous' or 'cluster'.
         """
         super(MFCVAE, self).__init__()
         # dimensions
@@ -82,6 +83,13 @@ class MFCVAE(nn.Module):
         self.fixed_var_init = fixed_var_init
         self.activation = activation
         self.do_fc_batch_norm = do_fc_batch_norm
+        self.gtsrb_color_decoder = gtsrb_color_decoder
+        if gtsrb_color_decoder is not None and (
+            gtsrb_color_decoder not in ('continuous', 'cluster')
+            or model_type != 'conv_vlae' or in_dim != 3072
+            or J_n_mixtures != 2 or list(n_clusters_j_list) != [4, 2]
+        ):
+            raise ValueError('The GTSRB color decoder requires 32x32 RGB, conv_vlae and [4, 2] clusters')
 
         # parameters
         self._pi_p_c_j_list = torch.nn.ParameterList()
@@ -134,7 +142,10 @@ class MFCVAE(nn.Module):
 
         # generative model
         # self.decoder = build_fc_network([z_0_dim + z_1_dim] + decode_layer_dims)  # most layers of the generative model
-        if self.model_type in ['fc_shared', 'fc_per_facet_enc_shared_dec']:
+        if self.gtsrb_color_decoder is not None:
+            palette_dim = n_clusters_j_list[1] if gtsrb_color_decoder == 'cluster' else z_j_dim_list[1]
+            self.decoder = GTSRBColorDecoder(z_j_dim_list[0], palette_dim, activation, do_fc_batch_norm)
+        elif self.model_type in ['fc_shared', 'fc_per_facet_enc_shared_dec']:
             self.decoder = FCSharedDecoder(layer_dims=[sum(z_j_dim_list)] + decode_layer_dims, J_n_mixtures=self.J_n_mixtures, activation=self.activation, do_fc_batch_norm=self.do_fc_batch_norm)
         elif self.model_type == 'fc_vlae':
             # TODO Fix inconsistent use of layer_dims compared to previous two encoders and decoders with in_dim
@@ -149,7 +160,7 @@ class MFCVAE(nn.Module):
         elif self.model_type == 'conv_vlae':
             self.layer_x_hat_z = nn.Identity()  # last layer in decoder is already in_dim shape
 
-        if self.activation_x_hat_z == "sigmoid":
+        if self.activation_x_hat_z == "sigmoid" and self.gtsrb_color_decoder is None:
             self.act_x_hat_z = nn.Sigmoid()
         else:
             self.act_x_hat_z = None
@@ -183,7 +194,7 @@ class MFCVAE(nn.Module):
                 # get diagonal values back on original diagonal (see initialize_p_z_c_params_with_gmm() implementation in there)
                 d = torch.nn.Softplus(beta=10)(torch.diagonal(l_mat_p_z_j_c_j))  # (n_clusters, z_dim)
                 d = torch.diag_embed(d).permute(1, 2, 0)
-                mask = torch.eye(d.shape[0]).unsqueeze(2).repeat(1, 1, l_mat_p_z_j_c_j.shape[2]).to(device=self.device)
+                mask = torch.eye(d.shape[0], device=d.device, dtype=d.dtype).unsqueeze(2)
                 l_mat_p_z_j_c_j = mask * d + (1 - mask) * l_mat_p_z_j_c_j
                 l_mat_p_z_j_c_j_list.append(l_mat_p_z_j_c_j)
         elif self.init_type_p_z_c == "glorot":
@@ -193,7 +204,7 @@ class MFCVAE(nn.Module):
                 # get diagonal values back on original diagonal (see initialize_p_z_c_params_with_gmm() implementation in there)
                 d = torch.exp(torch.diagonal(l_mat_p_z_j_c_j))  # (n_clusters, z_dim)
                 d = torch.diag_embed(d).permute(1, 2, 0)
-                mask = torch.eye(d.shape[0]).unsqueeze(2).repeat(1, 1, l_mat_p_z_j_c_j.shape[2]).to(device=self.device)
+                mask = torch.eye(d.shape[0], device=d.device, dtype=d.dtype).unsqueeze(2)
                 l_mat_p_z_j_c_j = mask * d + (1 - mask) * l_mat_p_z_j_c_j
                 l_mat_p_z_j_c_j_list.append(l_mat_p_z_j_c_j)
 
@@ -352,19 +363,33 @@ class MFCVAE(nn.Module):
         return mu_q_z_j_x_list, log_sigma_square_q_z_j_x_list
 
 
-    def decode(self, z_sample_q_z_j_x_list: torch.tensor):
+    def decode(self, z_sample_q_z_j_x_list: torch.tensor, *, gtsrb_color_cluster=None):
         """
         Estimate the parameters of p(x | z).
 
         Args:
             z_sample_q_z_0_x: z sample, tensor of dimension (self.z_dim_0).
             z_sample_q_z_1_x: z sample, tensor of dimension (self.z_dim_1).
+            gtsrb_color_cluster: Optional palette index for a cluster-mode visualization.
 
         Returns:
             x: Mode of p(x | z), a tensor of dimension (self.in_dim).
         """
         if self.do_progressive_training and self.model_type == 'fc_per_facet_enc_shared_dec':
             z_sample_q_z_j_x_list = [z_sample_q_z_j_x_list[j] * self.alpha_dec_fade_in_list[j] for j in range(self.J_n_mixtures)]
+
+        if self.gtsrb_color_decoder == 'cluster':
+            if gtsrb_color_cluster is None:
+                probabilities = self.compute_q_c_j_x(z_sample_q_z_j_x_list)[1]
+                assignment = torch.zeros_like(probabilities)
+                assignment.scatter_(1, probabilities.argmax(dim=1, keepdim=True), 1)
+                # Use a hard cluster in the forward pass and soft gradients in training.
+                palette = assignment + (probabilities - probabilities.detach())
+            else:
+                z_color = z_sample_q_z_j_x_list[1]
+                palette = z_color.new_zeros(z_color.size(0), self.n_clusters_j_list[1])
+                palette[:, gtsrb_color_cluster] = 1
+            z_sample_q_z_j_x_list = [z_sample_q_z_j_x_list[0], palette]
 
         h = self.decoder(z_sample_q_z_j_x_list)
         x_hat = self.layer_x_hat_z(h)

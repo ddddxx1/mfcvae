@@ -5,6 +5,7 @@ Run from repository root with PYTHONPATH=$PWD:$PWD/evaluation.
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -13,6 +14,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
+from sklearn.metrics import normalized_mutual_info_score
 
 from datasets_enrc import Fast_GTSRB
 from debug_cmnist_inference import infer, set_final_progressive_state
@@ -20,12 +22,12 @@ from load_model import load_model_from_save_dict
 
 
 def matched_accuracy(predicted, truth, n_clusters, n_classes):
-    counts = np.zeros((n_clusters, n_classes), dtype=np.int64)
+    counts = np.zeros((n_clusters, n_classes), dtype=np.int64)  # 预测簇和真实类别对照矩阵
     np.add.at(counts, (predicted, truth), 1)
-    rows, cols = linear_sum_assignment(-counts)
+    rows, cols = linear_sum_assignment(-counts) # 找出最佳一一对应关系（整体最优分配，不会重复）
     mapping = np.full(n_clusters, -1, dtype=np.int64)
     mapping[rows] = cols
-    correct = int(counts[rows, cols].sum())
+    correct = int(counts[rows, cols].sum()) # 聚类匹配正确的样本数量
     return {
         'accuracy': correct / len(truth), 'correct': correct,
         'cluster_to_label': mapping.tolist(),
@@ -39,6 +41,10 @@ def matched_accuracy(predicted, truth, n_clusters, n_classes):
 
 @torch.no_grad()
 def decode_atlas(model, type_facet, color_facet, type_order, color_order):
+    """
+    将类型和颜色簇的组合解码为RGB图像。
+    Decode the combinations of type and color clusters into RGB images.
+    """
     centers = [p.detach() for p in model.mu_p_z_j_c_j_list]
     tiles = []
     for type_cluster in type_order:
@@ -47,20 +53,49 @@ def decode_atlas(model, type_facet, color_facet, type_order, color_order):
             ids = [None, None]
             ids[type_facet], ids[color_facet] = type_cluster, color_cluster
             z = [centers[j][:, ids[j]].unsqueeze(0) for j in range(2)]
-            rgb = model.decode(z).reshape(3, 32, 32).clamp(0, 1).cpu().permute(1, 2, 0).numpy()
+            rgb = model.decode(z, gtsrb_color_cluster=color_cluster)
+            rgb = rgb.reshape(3, 32, 32).clamp(0, 1).cpu().permute(1, 2, 0).numpy()
             row.append(rgb)
         tiles.append(row)
     return tiles
 
+# 画图函数（文本标注）
+def evaluation_summary(report, report_path, atlas_path):
+    """Use the same accuracy/count/mapping text for the console and atlas."""
+    lines = [
+        f'[Fast_GTSRB] Train: {report["n_train_samples"]} images on {report["dataset_device"]}, '
+        f'ROI={report["ROI"]}',
+        f'[Fast_GTSRB] Test: {report["n_test_samples"]} images on {report["dataset_device"]}, '
+        f'ROI={report["ROI"]}',
+    ]
+    for name in ('type', 'color'):
+        result = report['by_label'][name]
+        lines.append(f'{name}: facet {report[f"facet_for_{name}"]}, '
+                     f'accuracy={result["accuracy"]:.4f} '
+                     f'({result["correct"]}/{report["n_samples"]}), '
+                     f'mapping={result["cluster_to_label"]}')
+    lines.extend((f'Report: {report_path}', f'Atlas: {atlas_path}'))
+    return lines
 
-def draw_atlas(tiles, type_order, color_order, chosen, output_path):
-    """Draw the decoded combinations as one table with row and column labels."""
+
+def draw_atlas(tiles, type_order, color_order, chosen, output_path, summary_lines=()):
+    """
+    将解码后的组合以表格形式绘制，并标注行和列标签。
+    Draw the decoded combinations as one table with row and column labels.
+    """
     mosaic = np.concatenate([np.concatenate(row, axis=1) for row in tiles], axis=0)
     tile_height, tile_width = tiles[0][0].shape[:2]
     n_types, n_colors = len(type_order), len(color_order)
 
-    fig, ax = plt.subplots(figsize=(7, 11), facecolor='white')
-    fig.subplots_adjust(left=0.29, right=0.94, bottom=0.10, top=0.84)
+    # Grow the canvas below the original atlas so metrics never cover the tiles.
+    wrapped_lines = [wrapped for line in summary_lines
+                     for wrapped in textwrap.wrap(str(line), width=66, subsequent_indent='  ')]
+    footer_height = 0.4 + 0.22 * len(wrapped_lines) if wrapped_lines else 0
+    height = 11 + footer_height
+    fig, ax = plt.subplots(figsize=(7, height), facecolor='white')
+    fig.subplots_adjust(left=0.29, right=0.94,
+                        bottom=(1.1 + footer_height) / height,
+                        top=(9.24 + footer_height) / height)
     ax.imshow(mosaic, vmin=0, vmax=1, interpolation='nearest')
 
     ax.set_xticks([(col + 0.5) * tile_width - 0.5 for col in range(n_colors)])
@@ -85,10 +120,14 @@ def draw_atlas(tiles, type_order, color_order, chosen, output_path):
     for row in range(1, n_types):
         ax.axhline(row * tile_height - 0.5, color='white', linestyle=':', linewidth=1)
 
-    fig.suptitle('GTSRB: decoded type × color cluster centers', fontsize=16, y=0.97)
-    fig.text(0.5, 0.035,
-             'Each cell = decoder(type center, color center). Labels come from evaluation matching.',
+    fig.suptitle('GTSRB: decoded type × color cluster centers', fontsize=16,
+                 y=(10.67 + footer_height) / height)
+    fig.text(0.5, (0.385 + footer_height) / height,
+             'Each cell combines a type center with a color center or cluster palette.',
              ha='center', fontsize=9)
+    if wrapped_lines:
+        fig.text(0.04, (footer_height - 0.14) / height, '\n'.join(wrapped_lines),
+                 ha='left', va='top', fontsize=11, fontfamily='monospace', linespacing=1.3)
     fig.savefig(output_path, dpi=180, facecolor='white')
     plt.close(fig)
 
@@ -106,7 +145,8 @@ def main():
     if args.batch_size < 1:
         raise ValueError('--batch_size must be positive')
     model_path = Path(args.model_path).expanduser()
-    model, run_args = load_model_from_save_dict(str(model_path), map_location=args.device)
+    model, run_args = load_model_from_save_dict(str(model_path), map_location=args.device,
+                                               gtsrb_root=args.data_root)
     if run_args.dataset != 'fast_gtsrb' or model.J_n_mixtures != 2:
         raise ValueError('Expected a two-facet fast_gtsrb checkpoint')
     if sorted(model.n_clusters_j_list) != [2, 4]:
@@ -117,7 +157,8 @@ def main():
     dataset = Fast_GTSRB(root=args.data_root or getattr(run_args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
                          train=args.split == 'train',
                          train_frac=getattr(run_args, 'gtsrb_train_frac', 0.8),
-                         seed=getattr(run_args, 'seed', 42), device='cpu')
+                         seed=getattr(run_args, 'seed', 42), device='cpu',
+                         ROI=getattr(run_args, 'ROI', False))
     probabilities, labels = infer(model, dataset, run_args.model_type, args.batch_size)
     if labels.ndim != 2 or labels.shape[1] != 2 or not len(labels):
         raise ValueError(f'Expected nonempty [N, 2] labels, got {labels.shape}')
@@ -127,15 +168,41 @@ def main():
                                 model.n_clusters_j_list[j], n_classes)
                for k, n_classes in enumerate((4, 2))] for j in range(2)]
     chosen = {'type': scores[type_facet][0], 'color': scores[color_facet][1]}
+    type_order = sorted(range(4), key=lambda c: chosen['type']['cluster_to_label'][c])
+    color_order = sorted(range(2), key=lambda c: chosen['color']['cluster_to_label'][c])
+    tiles = decode_atlas(model, type_facet, color_facet, type_order, color_order)
+    atlas_rgb = np.asarray(tiles)
+    atlas_luma = atlas_rgb @ np.array([0.299, 0.587, 0.114])
+
+    within_color_type_nmi = {}
+    for color, name in enumerate(Fast_GTSRB.COLOR_NAMES):
+        group = labels[:, 1] == color
+        if np.unique(labels[group, 0]).size > 1:
+            within_color_type_nmi[name] = {
+                f'facet{j}': normalized_mutual_info_score(labels[group, 0],
+                                                        probabilities[j][group].argmax(axis=1))
+                for j in range(2)
+            }
     report = {
         'checkpoint': str(model_path.resolve()), 'split': args.split,
+        'seed': getattr(run_args, 'seed', None),
+        'ROI': getattr(run_args, 'ROI', False),
+        'z_j_dim_list': model.z_j_dim_list,
+        'gtsrb_color_decoder': model.gtsrb_color_decoder,
         'n_samples': len(labels),
+        'n_train_samples': dataset.n_train_samples,
+        'n_test_samples': dataset.n_test_samples,
+        'dataset_device': str(dataset.device),
         'metric': 'one-to-one Hungarian cluster accuracy, matched on evaluation split',
         'class_ids': list(Fast_GTSRB.TYPE_IDS),
         'type_names': list(Fast_GTSRB.TYPE_NAMES),
         'color_names': list(Fast_GTSRB.COLOR_NAMES),
         'facet_for_type': type_facet, 'facet_for_color': color_facet,
         'by_label': chosen,
+        'within_color_type_nmi': within_color_type_nmi,
+        'atlas_color_swap_rgb_mae': float(np.abs(np.diff(atlas_rgb, axis=1)).mean()),
+        'atlas_color_swap_luma_mae': float(np.abs(np.diff(atlas_luma, axis=1)).mean()),
+        'atlas_adjacent_type_swap_luma_mae': float(np.abs(np.diff(atlas_luma, axis=0)).mean()),
         'all_facet_label_accuracies': {
             f'facet{j}': {'type': scores[j][0]['accuracy'], 'color': scores[j][1]['accuracy']}
             for j in range(2)},
@@ -152,16 +219,11 @@ def main():
     report_path = output_dir / f'{prefix}_cluster_accuracy_and_centers.json'
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
-    type_order = sorted(range(4), key=lambda c: chosen['type']['cluster_to_label'][c])
-    color_order = sorted(range(2), key=lambda c: chosen['color']['cluster_to_label'][c])
-    tiles = decode_atlas(model, type_facet, color_facet, type_order, color_order)
     atlas_path = output_dir / f'{prefix}_cluster_center_atlas.png'
-    draw_atlas(tiles, type_order, color_order, chosen, atlas_path)
-    for name, facet in (('type', type_facet), ('color', color_facet)):
-        result = chosen[name]
-        print(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
-              f'({result["correct"]}/{len(labels)}), mapping={result["cluster_to_label"]}')
-    print(f'Report: {report_path}\nAtlas: {atlas_path}')
+    summary_lines = evaluation_summary(report, report_path, atlas_path)
+    draw_atlas(tiles, type_order, color_order, chosen, atlas_path, summary_lines=summary_lines)
+    # Dataset loading already prints the sample counts above.
+    print('\n'.join(summary_lines[2:]))
 
 if __name__ == '__main__':
     main()

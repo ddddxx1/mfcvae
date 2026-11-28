@@ -72,7 +72,7 @@ def eval_sample_generation():
         print("Initialize GTSRB (ENRC) data and data loaders...")
         test_data = Fast_GTSRB(root=getattr(args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
                                train=False, train_frac=getattr(args, 'gtsrb_train_frac', 0.8),
-                               seed=args.seed, device=args.device)
+                               seed=args.seed, device=args.device, ROI=getattr(args, 'ROI', False))
     elif args.dataset == 'fast_nr_objects':
         test_data = Fast_NRObjects(
             root=getattr(args, 'nr_objects_root', 'data/enrc_data/nr_objects'),

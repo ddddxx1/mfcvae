@@ -5,7 +5,7 @@
 #SBATCH --partition=minor
 #SBATCH --qos=minor_student_prio
 #SBATCH --gres=gpu:1
-#SBATCH --time=10-00:00:00
+#SBATCH --time=2:00:00
 #SBATCH --output=../logs/slurm-ENRCgtsrb_%A_%a.out
 #SBATCH --error=../logs/slurm-ENRCgtsrb_%A_%a.err
 
@@ -26,7 +26,7 @@ echo "Training GTSRB with seed ${SEED}."
 
 ./mfcvae-repo-cluster/bin/python -u train.py \
     --config_args_path configs/enrc_gtsrb.yml \
-    --seed "${SEED}"
+    --seed "${SEED}" "$@"
 
 LOG_FILE="slurm-ENRCgtsrb_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
 send_bark "集群任务完成 🎉" "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED} 已成功跑完！日志: ${LOG_FILE}" || echo "完成通知发送失败" >&2

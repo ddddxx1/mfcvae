@@ -15,8 +15,10 @@ Currently supporting:
 """
 
 import os
+import csv
 import json
 import hashlib
+import math
 from pathlib import Path
 import tempfile
 import torch
@@ -43,21 +45,30 @@ class Fast_GTSRB(Dataset):
 
     def __init__(self, root='data/enrc_data/gtsrb', train=True,
                  target_size=32, train_frac=0.8, seed=42, device='cpu',
-                 force_reprocess=False):
+                 force_reprocess=False, ROI=False):
         super().__init__()
         if not 0 < train_frac < 1:
             raise ValueError('train_frac must be between zero and one')
         if target_size != 32:
             raise ValueError('Fast_GTSRB uses 32x32 RGB images for conv_vlae')
         self.device = torch.device(device)
-        cache_path = os.path.join(root, 'gtsrb_cache_rgb32_v1.pt')
+        if not isinstance(ROI, bool):
+            raise ValueError('ROI must be a boolean')
+        self.ROI = ROI
+        annotations = None
+        cache_name = 'gtsrb_cache_rgb32_v1.pt'
+        if ROI:
+            annotations, digest = self._load_roi_annotations(root)
+            # Separate from uncropped data; CSV edits also invalidate the cache.
+            cache_name = f'gtsrb_cache_rgb32_roi_v1_{digest}.pt'
+        cache_path = os.path.join(root, cache_name)
         if os.path.isfile(cache_path) and not force_reprocess:
             try:
                 saved = torch.load(cache_path, map_location='cpu', weights_only=False)
             except TypeError:
                 saved = torch.load(cache_path, map_location='cpu')
         else:
-            saved = self._preprocess(root, cache_path)
+            saved = self._preprocess(root, cache_path, annotations=annotations)
         all_data, all_labels, groups = saved['data'], saved['labels'], saved['groups']
         # Split tracks independently within each sign type, using a local RNG.
         rng = np.random.default_rng(seed)
@@ -70,14 +81,63 @@ class Fast_GTSRB(Dataset):
             chosen = train_groups if train else set(type_groups) - train_groups
             selected |= np.array([group in chosen for group in groups])
         indices = np.flatnonzero(selected)
+        self.n_train_samples = int(selected.sum()) if train else len(selected) - int(selected.sum())
+        self.n_test_samples = len(selected) - self.n_train_samples
         self.data = all_data[indices].to(self.device)
         self.labels = all_labels[indices].to(self.device)
         self.groups = [groups[i] for i in indices]
-        print(f'[Fast_GTSRB] {"Train" if train else "Test"}: {len(self.data)} images on {self.device}')
+        print(f'[Fast_GTSRB] {"Train" if train else "Test"}: {len(self.data)} images '
+              f'on {self.device}, ROI={ROI}')
+
+    @classmethod
+    def _load_roi_annotations(cls, root):
+        annotations = {}
+        digest = hashlib.sha256()
+        for type_id in cls.TYPE_IDS:
+            path = Path(root) / 'train' / f'{type_id:05d}' / f'GT-{type_id:05d}.csv'
+            if not path.is_file():
+                raise FileNotFoundError(f'ROI=True requires annotation file: {path}')
+            contents = path.read_bytes()
+            digest.update(str(type_id).encode())
+            digest.update(contents)
+            text = contents.decode('utf-8-sig')
+            if not text.strip():
+                raise ValueError(f'Empty ROI annotation file: {path}')
+            delimiter = ';' if ';' in text.splitlines()[0] else ','
+            rows = csv.DictReader(text.splitlines(), delimiter=delimiter)
+            required = {'filename', 'width', 'height', 'roi.x1', 'roi.y1', 'roi.x2', 'roi.y2'}
+            if not required.issubset({name.strip().lower() for name in rows.fieldnames or []}):
+                raise ValueError(f'Missing ROI columns in {path}: expected {sorted(required)}')
+            for row in rows:
+                row = {key.strip().lower(): value.strip() for key, value in row.items()}
+                key = (type_id, Path(row['filename']).stem)
+                if key in annotations:
+                    raise ValueError(f'Duplicate ROI annotation for {key} in {path}')
+                try:
+                    box = tuple(int(row[name]) for name in
+                                ('width', 'height', 'roi.x1', 'roi.y1', 'roi.x2', 'roi.y2'))
+                except ValueError as error:
+                    raise ValueError(f'Invalid ROI annotation for {key} in {path}') from error
+                width, height, x1, y1, x2, y2 = box
+                if not (0 <= x1 <= x2 < width and 0 <= y1 <= y2 < height):
+                    raise ValueError(f'Out-of-bounds ROI annotation for {key} in {path}: {box}')
+                annotations[key] = box
+        return annotations, digest.hexdigest()[:16]
+
+    @staticmethod
+    def _scaled_roi_box(annotation, image_size):
+        width, height, x1, y1, x2, y2 = annotation
+        image_width, image_height = image_size
+        # GTSRB's bottom-right pixel is inclusive; Pillow's crop endpoint is exclusive.
+        # Scale each axis separately, rounding outward to preserve the sign border.
+        return (max(0, math.floor(x1 * image_width / width)),
+                max(0, math.floor(y1 * image_height / height)),
+                min(image_width, math.ceil((x2 + 1) * image_width / width)),
+                min(image_height, math.ceil((y2 + 1) * image_height / height)))
 
     # 读取原始图片，转换为tensor，并保存缓存
     @classmethod
-    def _preprocess(cls, root, cache_path):
+    def _preprocess(cls, root, cache_path, annotations=None):
         from PIL import Image
 
         entries = []
@@ -96,6 +156,8 @@ class Fast_GTSRB(Dataset):
                 track, frame = stem.split('_')  # dataset: track_frame.png
                 if not (track.isdigit() and frame.isdigit()):
                     raise ValueError(f'Unexpected GTSRB filename: {path}')
+                if annotations is not None and (type_id, stem) not in annotations:
+                    raise ValueError(f'Missing ROI annotation for image: {path}')
                 entries.append((path, type_index, 0 if type_id in (4, 9) else 1,
                                 (type_id, int(track))))
         if not entries:
@@ -106,6 +168,9 @@ class Fast_GTSRB(Dataset):
         for i, (path, type_label, color_label, group) in enumerate(entries):
             with Image.open(path) as image:
                 image = image.convert('RGB')
+                if annotations is not None:
+                    key = (group[0], Path(path).stem)
+                    image = image.crop(cls._scaled_roi_box(annotations[key], image.size))
                 if image.size != (32, 32):
                     image = image.resize((32, 32), Image.BILINEAR)
                 data[i] = torch.from_numpy(np.asarray(image, dtype=np.float32).transpose(2, 0, 1).copy()) / 255.0

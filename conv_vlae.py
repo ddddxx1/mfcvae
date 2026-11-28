@@ -237,7 +237,9 @@ class CONVvlaeEncoderCelebA(nn.Module):
 
 class CONVvlaeDecoderCelebA(nn.Module):
     """
-    卷积解码器，结合不同 Facet 的潜变量重建图片
+    卷积decoder，结合不同 Facet 的潜变量重建图片。
+    facet两路拼接，通过卷积生成RGB，不规定语义分工。
+    重建灵活，可以表达复杂的局部颜色。
     See implementation in https://github.com/Zhiyuan1991/proVLAE/blob/master/model_ladder_pro_celbA.py for inspiration of architecture.
     """
     def __init__(self, J_n_mixtures: int, in_dim: int, z_j_dim_list: List[int], activation: str = "relu",
@@ -346,7 +348,7 @@ class CONVvlaeDecoderCelebA(nn.Module):
             m = torch.cat((r, upper_b), dim=1)
         return m
 
-
+    # 拼接z0和z1
     def forward(self, z_sample_q_z_j_x_list: List[torch.tensor]):
         # j = 2
         if self.J_n_mixtures == 3:  # TODO capital J and lower-case j are inconsistent (one-off) -> are they?
@@ -390,3 +392,45 @@ class CONVvlaeDecoderCelebA(nn.Module):
         # b = self.conv_backbone_0[1](b)
 
         return b
+
+# 可选编码器，facet0决定标志的亮度和空间结构(灰度底图和局部空间饱和度掩码)，facet1只决定全局配色。
+# 通过物理色彩公式确保颜色改动绝对不会影响画面亮度，并保证像素值有效
+
+class GTSRBColorDecoder(nn.Module):
+    """Decode sign structure from facet 0 and a global palette from facet 1."""
+
+    def __init__(self, structure_dim, palette_dim, activation, do_fc_batch_norm):
+        super().__init__()
+        self.structure_rung = build_fc_network(
+            layer_dims=[structure_dim, 128 * 8 * 8], activation=activation,
+            batch_norm=do_fc_batch_norm,
+        )
+        self.structure_decoder = nn.Sequential(
+            build_cnn_network(in_channels=128, out_channels=64, transpose_conv=True,
+                              kernel_size=4, stride=2, activation=activation),
+            nn.ConvTranspose2d(64, 2, kernel_size=4, stride=2, padding=1),  # 卷积解码器最后输出的通道数只有2，无法输出RGB色相
+        )
+        # The GMM is fitted after data-dependent initialization.
+        self.palette_weights = nn.Parameter(torch.empty(2, palette_dim))
+        nn.init.xavier_uniform_(self.palette_weights)
+
+    def forward(self, latents):
+        z_structure, z_palette = latents    # 模型把输入的潜变量列表解构成两路独立的输入，两条支路在生成中间特征时完全隔离、互不相通。z_structure - facet0 用于重建图像的结构信息，z_palette - facet1 用于生成全局调色板。
+        structure = self.structure_rung(z_structure).reshape(-1, 128, 8, 8) # 将一维特征重塑为 [B, 128, 8, 8] 的卷积特征图
+        red_delta, blue_delta = F.linear(z_palette, self.palette_weights).tanh().split(1, dim=1)    # 计算 red 和 blue 的全局偏置，并通过 tanh 限制在 [-1, 1] 范围内。只有可学习的 2 个标量权重
+        if self.do_progressive_training:    # 渐进式训练淡入支持
+            structure = structure * self.alpha_dec_fade_in_list[0]
+            red_delta = red_delta * self.alpha_dec_fade_in_list[1]
+            blue_delta = blue_delta * self.alpha_dec_fade_in_list[1]
+        luma, saturation = self.structure_decoder(structure).sigmoid().split(1, dim=1)  # 生成空间明度（Luma）与饱和度（Saturation）
+
+        # Restrict palette changes to the plane of constant RGB luma. 将调色板更改限制在恒定 RGB 亮度的平面上。
+        green_delta = -(0.299 * red_delta + 0.114 * blue_delta) / 0.587 # 强行引入了电视色彩空间（ITU-R BT.601）约束，确保色彩变化在明度上的净投影。Facet 1 无论怎么变，都不会改变图像任意像素的明暗对比，从而保证了标志的黑白轮廓结构丝毫不被色彩改变所干扰。
+        chroma = torch.cat((red_delta, green_delta, blue_delta), dim=1)[:, :, None, None]   # 计算绿色偏移并广播到全图
+        # A common scale across RGB keeps the result in gamut without shifting luma. RGB 的常用比例可以在不改变亮度的情况下保持结果在色域内。
+        gamut_limit = torch.where(
+            chroma >= 0,
+            (1 - luma) / chroma.clamp_min(1e-6),
+            luma / (-chroma).clamp_min(1e-6),
+        ).amin(dim=1, keepdim=True).clamp(max=1)
+        return luma + chroma * gamut_limit * saturation

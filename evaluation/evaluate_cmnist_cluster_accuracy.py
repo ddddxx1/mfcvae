@@ -46,7 +46,7 @@ def parse_args():
 def matched_accuracy(predicted, truth, n_clusters):
     """
     单套clustering准确率
-    计算一对一 Cluster Accuracy，并返回簇到数字的映射和诊断数据。
+    把“簇编号”和“真实类别”做一次最优的一对一配对.计算一对一 Cluster Accuracy，并返回簇到数字的映射和诊断数据。
     """
     n_digits = 10
     # counts[c, d]：真实数字为 d、同时被模型分到簇 c 的图片数量。

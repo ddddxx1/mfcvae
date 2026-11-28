@@ -88,6 +88,7 @@ def make_loaders(args, device):
         data_kwargs = dict(
             root=getattr(args, "gtsrb_root", "data/enrc_data/gtsrb"),
             train_frac=getattr(args, "gtsrb_train_frac", 0.8),
+            ROI=getattr(args, "ROI", False),
             seed=getattr(args, "seed", 42),
             device=device,
         )

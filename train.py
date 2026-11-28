@@ -68,6 +68,12 @@ def train():
                               OR 'fc_vlae' (fully-connected, VLAE type encoder) OR VLAE as in progressive training paper ('conv_vlae')")
     parser.add_argument('--dataset', type=str, default='fast_mnist', metavar='N',
                         help="dataset used during training, including fast_gtsrb and fast_nr_objects")
+    parser.add_argument('--ROI', type=str2bool, nargs='?', const=True, default=None,
+                        help='Crop GTSRB signs using CSV ROI coordinates before resizing (default: false)')
+    parser.add_argument('--gtsrb_facet1_dim', type=int,
+                        help="Override the continuous dimension of the GTSRB color facet")
+    parser.add_argument('--gtsrb_color_decoder', choices=('continuous', 'cluster'),
+                        help="Use a color-only decoder driven by z1 or its hard cluster assignment")
 
     # model
     parser.add_argument('--J_n_mixtures', type=int, default=2, metavar='N', help='J - number of clusterings/facets/mixtures')
@@ -186,6 +192,9 @@ def train():
                         help='whether to perform data-aware init of model (True), or initialise the model randomly (False)')
 
     args, unknown = parser.parse_known_args()
+    cli_roi = args.ROI
+    cli_gtsrb_facet1_dim = args.gtsrb_facet1_dim
+    cli_gtsrb_color_decoder = args.gtsrb_color_decoder
     # A YAML config supplies defaults, but an explicitly supplied command-line
     # seed must take precedence (e.g. ``--seed 2``).
     cli_seed = args.seed if any(
@@ -299,11 +308,33 @@ def train():
                 args.decode_layer_dims.append(
                     [args.dec_rung_dims[j]] * args.dec_rung_n_hidden[j] + ['merge'] + [args.dec_backbone_dims[j]] * args.dec_backbone_n_hidden[j])  # note the order!
 
+    args.ROI = cli_roi if cli_roi is not None else str2bool(getattr(args, 'ROI', False))
+    if args.ROI and args.dataset != 'fast_gtsrb':
+        parser.error('--ROI is only supported for fast_gtsrb')
+    if cli_gtsrb_color_decoder is not None:
+        args.gtsrb_color_decoder = cli_gtsrb_color_decoder
+    color_decoder = getattr(args, 'gtsrb_color_decoder', None)
+    if cli_gtsrb_facet1_dim is not None or color_decoder is not None:
+        if (args.dataset != 'fast_gtsrb' or args.model_type != 'conv_vlae'
+                or args.J_n_mixtures != 2 or list(args.n_clusters_j_list) != [4, 2]):
+            parser.error('GTSRB ablations require fast_gtsrb, conv_vlae and [4, 2] clusters')
+        if color_decoder not in (None, 'continuous', 'cluster'):
+            parser.error('gtsrb_color_decoder must be continuous or cluster')
+        if cli_gtsrb_facet1_dim is not None:
+            if cli_gtsrb_facet1_dim < 1:
+                parser.error('--gtsrb_facet1_dim must be positive')
+            args.z_j_dim_list = [args.z_j_dim_list[0], cli_gtsrb_facet1_dim]
+
     # update configs -> remember hyperparams
     wandb.config.update(args)
 
     if args.wandb_mode == 'disabled':
-        save_dir = os.path.join(os.getcwd(), 'outputs', f'disabled_seed{args.seed}')
+        run_name = f'disabled_seed{args.seed}'
+        if cli_gtsrb_facet1_dim is not None or color_decoder is not None:
+            run_name += f'_facet1dim{args.z_j_dim_list[1]}_{color_decoder or "standard"}'
+        if args.ROI:
+            run_name += '_roi'
+        save_dir = os.path.join(os.getcwd(), 'outputs', run_name)
     else:
         save_dir = wandb.run.dir
     os.makedirs(save_dir, exist_ok=True)
@@ -407,7 +438,7 @@ def train():
         print('Initialize ENRC GTSRB dataset and data loaders...')
         data_kwargs = dict(root=getattr(args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
                            train_frac=getattr(args, 'gtsrb_train_frac', 0.8),
-                           seed=args.seed, device=args.device)
+                           seed=args.seed, device=args.device, ROI=args.ROI)
         train_data = Fast_GTSRB(train=True, **data_kwargs)
         test_data = Fast_GTSRB(train=False, **data_kwargs)
         train_loader = torch.utils.data.DataLoader(train_data, batch_size=args.batch_size,
@@ -538,7 +569,8 @@ def train():
                         n_train_batches_per_epoch=n_train_batches_per_epoch,
                         do_progressive_training=args.do_progressive_training,
                         n_epochs_per_progressive_step=args.n_epochs_per_progressive_step, n_batches_fade_in=args.n_batches_fade_in, gamma_kl_z_pretrain=args.gamma_kl_z_pretrain, gamma_kl_c_pretrain=args.gamma_kl_c_pretrain,
-                        activation=args.activation, do_fc_batch_norm=args.do_fc_batch_norm)
+                        activation=args.activation, do_fc_batch_norm=args.do_fc_batch_norm,
+                        gtsrb_color_decoder=color_decoder)
 
     print("Initialize model randomly (from scratch)...")
     mfcvae.initialize_fc_layers()

@@ -23,7 +23,8 @@ def main():
     parser.add_argument('--indices', type=int, nargs='+')
     parser.add_argument('--data_root')
     args = parser.parse_args()
-    model, run_args = load_model_from_save_dict(args.model_path, map_location=args.device)
+    model, run_args = load_model_from_save_dict(args.model_path, map_location=args.device,
+                                               gtsrb_root=args.data_root)
     if run_args.dataset != 'fast_gtsrb' or run_args.model_type != 'conv_vlae':
         raise ValueError('Expected a conv_vlae fast_gtsrb checkpoint')
     model = model.to(args.device).eval()
@@ -31,7 +32,8 @@ def main():
     dataset = Fast_GTSRB(root=args.data_root or getattr(run_args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
                          train=args.split == 'train',
                          train_frac=getattr(run_args, 'gtsrb_train_frac', 0.8),
-                         seed=getattr(run_args, 'seed', 42), device='cpu')
+                         seed=getattr(run_args, 'seed', 42), device='cpu',
+                         ROI=getattr(run_args, 'ROI', False))
     indices = args.indices if args.indices is not None else list(range(args.n_examples))
     if not indices or min(indices) < 0 or max(indices) >= len(dataset):
         raise ValueError(f'Indices must be in 0..{len(dataset)-1}')

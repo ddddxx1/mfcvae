@@ -8,7 +8,8 @@ import torchvision
 from torchvision import transforms
 
 
-def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigures_file=None):
+def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigures_file=None,
+                              gtsrb_root=None):
 
     try:
         save_dict = torch.load(save_dict_path, map_location=map_location, weights_only=False)
@@ -19,6 +20,8 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigure
     args.device = map_location
     if stickfigures_file is not None and args.dataset == 'fast_stickfigures':
         args.stickfigures_file = stickfigures_file
+    if gtsrb_root is not None and args.dataset == 'fast_gtsrb':
+        args.gtsrb_root = gtsrb_root
 
     device = torch.device(args.device)
 
@@ -119,7 +122,8 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigure
     elif args.dataset == 'fast_gtsrb':
         train_data = Fast_GTSRB(root=getattr(args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
                                 train=True, train_frac=getattr(args, 'gtsrb_train_frac', 0.8),
-                                seed=getattr(args, 'seed', 42), device='cpu')
+                                seed=getattr(args, 'seed', 42), device='cpu',
+                                ROI=getattr(args, 'ROI', False))
         n_train_batches_per_epoch = int(len(train_data) / args.batch_size)
     elif args.dataset == 'fast_nr_objects':
         train_data = Fast_NRObjects(root=getattr(args, 'nr_objects_root', 'data/enrc_data/nr_objects'),
@@ -151,7 +155,8 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigure
                     n_epochs_per_progressive_step=args.n_epochs_per_progressive_step, n_batches_fade_in=args.n_batches_fade_in, gamma_kl_z_pretrain=args.gamma_kl_z_pretrain, gamma_kl_c_pretrain=args.gamma_kl_c_pretrain,
                     do_progressive_training=args.do_progressive_training,
                     activation=args.activation if 'activation' in (vars(args)).keys() else 'relu',
-                    do_fc_batch_norm=args.do_fc_batch_norm)
+                    do_fc_batch_norm=args.do_fc_batch_norm,
+                    gtsrb_color_decoder=getattr(args, 'gtsrb_color_decoder', None))
 
     mfcvae.load_state_dict(state_dict)
 

@@ -1,0 +1,47 @@
+#!/bin/bash
+#SBATCH --job-name=ENRCgtsrb-training
+#SBATCH --array=0-2
+#SBATCH --partition=NvidiaAll
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --exclusive
+#SBATCH --time=02:00:00
+#SBATCH --chdir=/home/d/dongxu/projects/mfcvae
+# pathchange
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCgtsrb_%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCgtsrb_%A_%a.err
+#SBATCH --export=ALL,TMPDIR=/tmp
+
+set -euo pipefail
+
+PROJECT_DIR="/home/d/dongxu/projects/mfcvae"
+PYTHON="/home/d/dongxu/venvs/mfcvae/bin/python"
+cd "$PROJECT_DIR"
+export MPLBACKEND=Agg
+export BARK_PYTHON="$PYTHON"
+
+# 通知失败不影响训练；隔离 notify.sh 的 ERR trap。
+notify() (
+    [[ -f "$PROJECT_DIR/notify/notify.sh" ]] || exit 0
+    source "$PROJECT_DIR/notify/notify.sh"
+    trap - ERR
+    send_bark "$@" || echo "通知发送失败" >&2
+)
+
+SEEDS=(0 1 2)
+SEED="${SEEDS[$SLURM_ARRAY_TASK_ID]}"
+
+notify "集群任务开始 🔛" \
+    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED}"
+echo "Training GTSRB with seed ${SEED}."
+
+# 默认 continuous + ROI；提交时追加的参数可以覆盖默认值。
+"$PYTHON" -u train.py \
+    --config_args_path configs/enrc_gtsrb.yml \
+    --seed "$SEED" \
+    --gtsrb_color_decoder cluster \
+    --ROI true "$@"
+
+LOG_FILE="slurm-ENRCgtsrb_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
+notify "集群任务完成 🎉" \
+    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED} 已成功跑完！日志: ${LOG_FILE}"
