@@ -5,6 +5,7 @@ Run from repository root with PYTHONPATH=$PWD:$PWD/evaluation.
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -37,6 +38,18 @@ def matched_accuracy(predicted, truth, n_clusters, n_classes):
     }
 
 
+def evaluation_summary(report, report_path, atlas_path):
+    """Use the same accuracy/count/mapping text for the console and atlas."""
+    lines = [f'Evaluated {report["n_samples"]} {report["split"]} images']
+    for name, facet in ((name, report[f'facet_for_{name}']) for name in ('upper_body', 'lower_body')):
+        result = report['by_label'][name]
+        lines.append(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
+                     f'({result["correct"]}/{report["n_samples"]}), '
+                     f'mapping={result["cluster_to_label"]}')
+    lines.extend((f'Report: {report_path}', f'Atlas: {atlas_path}'))
+    return lines
+
+
 @torch.no_grad()
 def decode_atlas(model, upper_facet, lower_facet, upper_order, lower_order):
     centers = [p.detach() for p in model.mu_p_z_j_c_j_list]
@@ -53,14 +66,21 @@ def decode_atlas(model, upper_facet, lower_facet, upper_order, lower_order):
     return tiles
 
 
-def draw_atlas(tiles, upper_order, lower_order, chosen, output_path):
+def draw_atlas(tiles, upper_order, lower_order, chosen, output_path, summary_lines=()):
     """Draw the decoded combinations as one table with row and column labels."""
     mosaic = np.concatenate([np.concatenate(row, axis=1) for row in tiles], axis=0)
     tile_height, tile_width = tiles[0][0].shape[:2]
     n_upper, n_lower = len(upper_order), len(lower_order)
 
-    fig, ax = plt.subplots(figsize=(8, 8), facecolor='white')
-    fig.subplots_adjust(left=0.29, right=0.94, bottom=0.10, top=0.84)
+    # Grow the canvas below the original atlas so logs never cover the tiles.
+    wrapped_lines = [wrapped for line in summary_lines
+                     for wrapped in textwrap.wrap(str(line), width=76, subsequent_indent='  ')]
+    footer_height = 0.4 + 0.22 * len(wrapped_lines) if wrapped_lines else 0
+    height = 8 + footer_height
+    fig, ax = plt.subplots(figsize=(8, height), facecolor='white')
+    fig.subplots_adjust(left=0.29, right=0.94,
+                        bottom=(0.80 + footer_height) / height,
+                        top=(6.72 + footer_height) / height)
     ax.imshow(mosaic, cmap='gray', vmin=0, vmax=1, interpolation='nearest')
 
     ax.set_xticks([(col + 0.5) * tile_width - 0.5 for col in range(n_lower)])
@@ -85,10 +105,14 @@ def draw_atlas(tiles, upper_order, lower_order, chosen, output_path):
     for row in range(1, n_upper):
         ax.axhline(row * tile_height - 0.5, color='white', linestyle=':', linewidth=1)
 
-    fig.suptitle('Stickfigures: decoded upper × lower posture cluster centers', fontsize=16, y=0.97)
-    fig.text(0.5, 0.035,
+    fig.suptitle('Stickfigures: decoded upper × lower posture cluster centers', fontsize=16,
+                 y=(7.76 + footer_height) / height)
+    fig.text(0.5, (0.28 + footer_height) / height,
              'Each cell = decoder(upper center, lower center). Labels come from evaluation matching.',
              ha='center', fontsize=9)
+    if wrapped_lines:
+        fig.text(0.04, (footer_height - 0.14) / height, '\n'.join(wrapped_lines),
+                 ha='left', va='top', fontsize=11, fontfamily='monospace', linespacing=1.3)
     fig.savefig(output_path, dpi=180, facecolor='white')
     plt.close(fig)
 
@@ -168,12 +192,10 @@ def main():
     lower_order = sorted(range(3), key=lambda c: chosen['lower_body']['cluster_to_label'][c])
     tiles = decode_atlas(model, upper_facet, lower_facet, upper_order, lower_order)
     atlas_path = output_dir / f'{prefix}_cluster_center_atlas.png'
-    draw_atlas(tiles, upper_order, lower_order, chosen, atlas_path)
-    for name, facet in (('upper_body', upper_facet), ('lower_body', lower_facet)):
-        result = chosen[name]
-        print(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
-              f'({result["correct"]}/{len(labels)}), mapping={result["cluster_to_label"]}')
-    print(f'Report: {report_path}\nAtlas: {atlas_path}')
+    summary_lines = evaluation_summary(report, report_path, atlas_path)
+    draw_atlas(tiles, upper_order, lower_order, chosen, atlas_path, summary_lines=summary_lines)
+    print('\n'.join(summary_lines))
+
 
 if __name__ == '__main__':
     main()

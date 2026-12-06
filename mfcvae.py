@@ -143,7 +143,7 @@ class MFCVAE(nn.Module):
         # generative model
         # self.decoder = build_fc_network([z_0_dim + z_1_dim] + decode_layer_dims)  # most layers of the generative model
         if self.gtsrb_color_decoder is not None:
-            palette_dim = n_clusters_j_list[1] if gtsrb_color_decoder == 'cluster' else z_j_dim_list[1]
+            palette_dim = n_clusters_j_list[1] if gtsrb_color_decoder == 'cluster' else z_j_dim_list[1] # decoder创建参数   颜色簇对应的one-hot向量/encoder产生的连续潜变量z1 [0.23, -0.51, ..., 0.17]
             self.decoder = GTSRBColorDecoder(z_j_dim_list[0], palette_dim, activation, do_fc_batch_norm)
         elif self.model_type in ['fc_shared', 'fc_per_facet_enc_shared_dec']:
             self.decoder = FCSharedDecoder(layer_dims=[sum(z_j_dim_list)] + decode_layer_dims, J_n_mixtures=self.J_n_mixtures, activation=self.activation, do_fc_batch_norm=self.do_fc_batch_norm)

@@ -8,8 +8,8 @@
 #SBATCH --time=02:30:00
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
 # pathchange
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/gtsrb/separation/cluster/roi-true/slurm-ENRCgtsrb-cluster-acc-%A_%a.out
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/gtsrb/separation/cluster/roi-true/slurm-ENRCgtsrb-cluster-acc-%A_%a.err
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/gtsrb/separation/continuous/slurm-ENRCgtsrb-cluster-acc-%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/gtsrb/separation/continuous/slurm-ENRCgtsrb-cluster-acc-%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
@@ -23,15 +23,15 @@ export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 export PYTHONPATH="$PWD:$PWD/evaluation${PYTHONPATH:+:$PYTHONPATH}"
 source "$PROJECT_DIR/notify/notify.sh"
-RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/gtsrb/separation/cluster/roi-true}"  # pathchange
+RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/gtsrb/separation/continuous}"  # pathchange
 
 # 每个数组任务一个模型。编辑此列表，或在脚本后传递模型路径。
 # 单个：sbatch --array=0 SCRIPT [MODEL_PATH]
 # 多个：sbatch --array=0-2 SCRIPT MODEL0 MODEL1 MODEL2
 MODEL_PATHS=( # pathchange
-    "wandb/run-ENRCgtsrb-separation/cluster/roi-true/run-20261128_143555-0r48th7y/files/save_dict.pt"
-    "wandb/run-ENRCgtsrb-separation/cluster/roi-true/run-20261128_143555-db17g9xa/files/save_dict.pt"
-    "wandb/run-ENRCgtsrb-separation/cluster/roi-true/run-20261128_143555-x1b9y67b/files/save_dict.pt"
+    "wandb/run-ENRCgtsrb-separation/continuous/run-20261122_201508-6a0t88cp/files/save_dict.pt"
+#    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-7aw3kapo/files/save_dict.pt"
+#    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-tj8xqpvu/files/save_dict.pt"
 )
 if (( $# > 0 )); then
     MODEL_PATHS=("$@")

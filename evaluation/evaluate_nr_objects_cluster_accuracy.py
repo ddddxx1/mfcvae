@@ -5,6 +5,7 @@ Run from repository root with PYTHONPATH=$PWD:$PWD/evaluation.
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -49,8 +50,20 @@ def checkpoint_factors(run_args, model, experiment=None):
     return names, sizes
 
 
+def evaluation_summary(report, report_path, atlas_path):
+    """Use the same accuracy/count/mapping text for the console and atlas."""
+    lines = [f'Evaluated {report["n_samples"]} {report["split"]} images']
+    for name, facet in report['facet_by_label'].items():
+        result = report['by_label'][name]
+        lines.append(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
+                     f'({result["correct"]}/{report["n_samples"]}), '
+                     f'mapping={result["cluster_to_label"]}')
+    lines.extend((f'Report: {report_path}', f'Atlas: {atlas_path}'))
+    return lines
+
+
 @torch.no_grad()
-def draw_atlas(model, names, facets, chosen, output_path):
+def draw_atlas(model, names, facets, chosen, output_path, summary_lines=()):
     """Rows are colors; columns are material or shape centers."""
     label_names = {name: Fast_NRObjects.LABEL_NAMES[Fast_NRObjects.FACTOR_NAMES.index(name)]
                    for name in names}
@@ -65,7 +78,12 @@ def draw_atlas(model, names, facets, chosen, output_path):
             z = [p[:, ids[j]].unsqueeze(0) for j, p in enumerate(model.mu_p_z_j_c_j_list)]
             row.append(model.decode(z).reshape(3, 32, 32).clamp(0, 1).cpu().permute(1, 2, 0).numpy())
         tiles.append(np.concatenate(row, axis=1))
-    fig, ax = plt.subplots(figsize=(7, 11))
+    # Grow the canvas below the original atlas so logs never cover the tiles.
+    wrapped_lines = [wrapped for line in summary_lines
+                     for wrapped in textwrap.wrap(str(line), width=66, subsequent_indent='  ')]
+    footer_height = 0.4 + 0.22 * len(wrapped_lines) if wrapped_lines else 0
+    height = 11 + footer_height
+    fig, ax = plt.subplots(figsize=(7, height), facecolor='white')
     ax.imshow(np.concatenate(tiles, axis=0))
     ax.set_xticks([16 + 32 * i for i in range(len(orders[names[1]]))])
     ax.set_xticklabels([label_names[names[1]][chosen[names[1]]['cluster_to_label'][c]]
@@ -76,7 +94,10 @@ def draw_atlas(model, names, facets, chosen, output_path):
     ax.set_xlabel(names[1])
     ax.set_ylabel('color')
     ax.set_title('NRObjects: decoded ' + ' × '.join(names) + ' centers')
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, footer_height / height, 1, 1))
+    if wrapped_lines:
+        fig.text(0.04, (footer_height - 0.14) / height, '\n'.join(wrapped_lines),
+                 ha='left', va='top', fontsize=11, fontfamily='monospace', linespacing=1.3)
     fig.savefig(output_path, dpi=180)
     plt.close(fig)
 
@@ -138,12 +159,10 @@ def main():
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
     atlas_path = output_dir / f'{prefix}_cluster_center_atlas.png'
-    draw_atlas(model, names, facets, chosen, atlas_path)
-    for name, facet in facets.items():
-        result = chosen[name]
-        print(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
-              f'({result["correct"]}/{len(labels)}), mapping={result["cluster_to_label"]}')
-    print(f'Report: {report_path}\nAtlas: {atlas_path}')
+    summary_lines = evaluation_summary(report, report_path, atlas_path)
+    draw_atlas(model, names, facets, chosen, atlas_path, summary_lines=summary_lines)
+    print('\n'.join(summary_lines))
+
 
 if __name__ == '__main__':
     main()

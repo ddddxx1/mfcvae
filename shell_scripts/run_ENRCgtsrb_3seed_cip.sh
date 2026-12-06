@@ -20,6 +20,10 @@ cd "$PROJECT_DIR"
 export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 
+# W&B 的运行、日志和模型保存在此目录下的 wandb/run-.../files 中。
+export WANDB_DIR="$PROJECT_DIR/wandb/run-ENRCgtsrb-main-v1" # pathchange
+mkdir -p "$WANDB_DIR"
+
 # 通知失败不影响训练；隔离 notify.sh 的 ERR trap。
 notify() (
     [[ -f "$PROJECT_DIR/notify/notify.sh" ]] || exit 0

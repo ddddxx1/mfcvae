@@ -13,6 +13,7 @@ Cluster Accuracy 在评估集上通过匈牙利算法，将簇编号与数字标
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -102,7 +103,22 @@ def decode_center_pairs(model, image_size, batch_size=100):
     return np.concatenate(outputs, axis=0).reshape(n0, n1, image_size, image_size)
 
 
-def draw_atlas(images, report, results_path):   # 绘制中心图
+def evaluation_summary(report, report_path, atlas_path):
+    """Use the same evaluation log for the console and atlas."""
+    lines = [f"Evaluated {report['n_samples']} {report['split']} images"]
+    for side in ("left", "right"):
+        result = report["by_label"][side]
+        facet = report[f"facet_for_{side}"]
+        lines.append(f"{side}: facet {facet}, Cluster Accuracy = {result['accuracy']:.4f} "
+                     f"({result['correct']}/{report['n_samples']})")
+        lines.append(f"  cluster -> digit: {result['cluster_to_digit']}")
+        lines.append(f"  cluster sizes:    {result['cluster_size']}")
+    lines.extend((f"Center vectors and counts: {report_path}",
+                  f"Decoded center image:      {atlas_path}"))
+    return lines
+
+
+def draw_atlas(images, report, results_path, summary_lines=()):   # 绘制中心图
     """绘制中心组合网格及左右中心侧栏，布局参考用户提供的示意图。"""
     left_facet = report["facet_for_left"]
     right_facet = report["facet_for_right"]
@@ -134,9 +150,15 @@ def draw_atlas(images, report, results_path):   # 绘制中心图
     right_reference = max(range(len(left_info["cluster_size"])),
                           key=lambda c: left_info["cluster_size"][c])
 
-    fig = plt.figure(figsize=(18, 11), facecolor="white")
+    # Grow the canvas below the original atlas so logs never cover the tiles.
+    wrapped_lines = [wrapped for line in summary_lines
+                     for wrapped in textwrap.wrap(str(line), width=170, subsequent_indent="  ")]
+    footer_height = 0.4 + 0.22 * len(wrapped_lines) if wrapped_lines else 0
+    figure_height = 11 + footer_height
+    fig = plt.figure(figsize=(18, figure_height), facecolor="white")
     gs = fig.add_gridspec(2, 2, width_ratios=[3.3, 1], height_ratios=[1, 1],
-                          left=0.06, right=0.98, top=0.90, bottom=0.07,
+                          left=0.06, right=0.98, top=(9.90 + footer_height) / figure_height,
+                          bottom=(0.77 + footer_height) / figure_height,
                           wspace=0.18, hspace=0.24)
     ax = fig.add_subplot(gs[:, 0])
     ax.imshow(mosaic, cmap="gray", vmin=0, vmax=1, interpolation="nearest")
@@ -173,9 +195,9 @@ def draw_atlas(images, report, results_path):   # 绘制中心图
     if n_left == 10 and n_right == 10:
         draw_center_strip(0, "left", left_order, left_reference, left_info)
         draw_center_strip(1, "right", right_order, right_reference, right_info)
-        fig.text(0.79, 0.92, f"Left centers | right c{left_reference} fixed",
+        fig.text(0.79, (10.12 + footer_height) / figure_height, f"Left centers | right c{left_reference} fixed",
                  ha="center", fontsize=11)
-        fig.text(0.79, 0.49, f"Right centers | left c{right_reference} fixed",
+        fig.text(0.79, (5.39 + footer_height) / figure_height, f"Right centers | left c{right_reference} fixed",
                  ha="center", fontsize=11)
     else:
         for slot, side, order, fixed, info in (
@@ -190,11 +212,15 @@ def draw_atlas(images, report, results_path):   # 绘制中心图
             panel.set_title(f"{side.title()} centers (other facet fixed)")
             panel.axis("off")
 
-    fig.suptitle("C-MNIST: decoded latent cluster centers and their combinations", fontsize=15)
-    fig.text(0.06, 0.02,
+    fig.suptitle("C-MNIST: decoded latent cluster centers and their combinations",
+                 fontsize=15, y=(10.78 + footer_height) / figure_height)
+    fig.text(0.06, (0.22 + footer_height) / figure_height,
              "Each tile = decoder(mu_left_cluster, mu_right_cluster). "
              "Side panels hold the opposite facet at its largest cluster. "
              "Digit labels come from evaluation matching.", fontsize=9)
+    if wrapped_lines:
+        fig.text(0.04, (footer_height - 0.14) / figure_height, "\n".join(wrapped_lines),
+                 ha="left", va="top", fontsize=11, fontfamily="monospace", linespacing=1.3)
     fig.savefig(results_path, dpi=170, facecolor="white")
     plt.close(fig)
 
@@ -268,17 +294,9 @@ def main():
                            encoding="utf-8")
     atlas_path = output_dir / f"{output_prefix}_cluster_center_atlas.png"
     images = decode_center_pairs(model, getattr(run_args, "cmnist_image_size", 56))
-    draw_atlas(images, report, atlas_path)
-
-    print(f"Evaluated {len(labels)} {args.split} images")
-    for side, facet in (("left", left_facet), ("right", right_facet)):
-        result = chosen[side]
-        print(f"{side}: facet {facet}, Cluster Accuracy = {result['accuracy']:.4f} "
-              f"({result['correct']}/{len(labels)})")
-        print(f"  cluster -> digit: {result['cluster_to_digit']}")
-        print(f"  cluster sizes:    {result['cluster_size']}")
-    print(f"Center vectors and counts: {report_path}")
-    print(f"Decoded center image:      {atlas_path}")
+    summary_lines = evaluation_summary(report, report_path, atlas_path)
+    draw_atlas(images, report, atlas_path, summary_lines=summary_lines)
+    print("\n".join(summary_lines))
 
 
 if __name__ == "__main__":

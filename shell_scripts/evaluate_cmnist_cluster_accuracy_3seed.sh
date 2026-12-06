@@ -6,6 +6,7 @@
 #SBATCH --qos=minor_student_prio
 #SBATCH --gres=gpu:1
 #SBATCH --time=02:30:00
+# pathchange
 #SBATCH --output=../logs/slurm-ENRCcmnist-cluster-acc-%A_%a.out
 #SBATCH --error=../logs/slurm-ENRCcmnist-cluster-acc-%A_%a.err
 
@@ -20,9 +21,10 @@ cd /nfs/data8/dong/mfcvae
 
 # Fill in the three checkpoint paths before submitting this script.
 # Paths are relative to /nfs/data8/dong/mfcvae (or use absolute paths).
-SEED0_PATH="wandb/run-ENRCcmnist-main-v1/run-20261030_114449-tu3hk2xr/files/save_dict.pt"
-SEED1_PATH="wandb/run-ENRCcmnist-main-v1/run-20261030_114657-7rtentos/files/save_dict.pt"
-SEED2_PATH="wandb/run-ENRCcmnist-main-v1/run-20261030_114657-bygy2bh1/files/save_dict.pt"
+# pathchange
+SEED0_PATH="wandb/run-ENRCcmnist-main-v1/run-20261203_114140-6jfisoi7/files/save_dict.pt"
+SEED1_PATH="wandb/run-ENRCcmnist-main-v1/run-20261203_114140-pvuyjjtp/files/save_dict.pt"
+SEED2_PATH="wandb/run-ENRCcmnist-main-v1/run-20261203_114336-a096lwto/files/save_dict.pt"
 
 MODEL_PATHS=("$SEED0_PATH" "$SEED1_PATH" "$SEED2_PATH")
 SEED="${SLURM_ARRAY_TASK_ID}"
@@ -36,7 +38,8 @@ fi
 
 # 评估脚本从仓库根目录和 # evaluation/ 导入模块，因此两个目录都必须在 Python 的导入路径中。
 export PYTHONPATH="$PWD:$PWD/evaluation${PYTHONPATH:+:$PYTHONPATH}"
-RESULTS_DIR="/nfs/data8/dong/mfcvae/results/ENRC"
+# pathchange
+RESULTS_DIR="/nfs/data8/dong/mfcvae/results/ENRC/cmnist"
 
 echo "Evaluating seed ${SEED}: ${MODEL_PATH}"
 echo "Results: ${RESULTS_DIR}"
