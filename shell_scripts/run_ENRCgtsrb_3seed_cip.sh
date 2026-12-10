@@ -39,12 +39,11 @@ notify "集群任务开始 🔛" \
     "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED}"
 echo "Training GTSRB with seed ${SEED}."
 
-# 默认 continuous + ROI；提交时追加的参数可以覆盖默认值。
+# 默认不再使用针对gtsrb单独优化的 gtsrb_color_decoder 和 ROI 方法。
 "$PYTHON" -u train.py \
     --config_args_path configs/enrc_gtsrb.yml \
     --seed "$SEED" \
-    --gtsrb_color_decoder cluster \
-    --ROI true "$@"
+    --ROI false "$@"
 
 LOG_FILE="slurm-ENRCgtsrb_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
 notify "集群任务完成 🎉" \
