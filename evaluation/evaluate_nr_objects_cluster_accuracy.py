@@ -1,6 +1,7 @@
 """Evaluate ENRC NRObjects color/material or color/shape clustering and decode RGB cluster centers.
 
 Run from repository root with PYTHONPATH=$PWD:$PWD/evaluation.
+Accuracy, NMI and ARI are written to JSON, stdout and the decoded center atlas.
 """
 
 import argparse
@@ -14,6 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
+from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 from datasets_enrc import Fast_NRObjects
 from debug_cmnist_inference import infer, set_final_progressive_state
@@ -29,6 +31,9 @@ def matched_accuracy(predicted, truth, n_clusters, n_classes):
     correct = int(counts[rows, cols].sum())
     return {
         'accuracy': correct / len(truth), 'correct': correct,
+        # Compare raw cluster IDs: NMI and ARI are invariant to label permutations.
+        'nmi': float(normalized_mutual_info_score(truth, predicted, average_method='arithmetic')),
+        'ari': float(adjusted_rand_score(truth, predicted)),
         'cluster_to_label': mapping.tolist(),
         'contingency_cluster_by_label': counts.tolist(),
         'cluster_size': counts.sum(axis=1).tolist(),
@@ -51,12 +56,13 @@ def checkpoint_factors(run_args, model, experiment=None):
 
 
 def evaluation_summary(report, report_path, atlas_path):
-    """Use the same accuracy/count/mapping text for the console and atlas."""
+    """Use the same metrics/count/mapping text for the console and atlas."""
     lines = [f'Evaluated {report["n_samples"]} {report["split"]} images']
     for name, facet in report['facet_by_label'].items():
         result = report['by_label'][name]
         lines.append(f'{name}: facet {facet}, accuracy={result["accuracy"]:.4f} '
                      f'({result["correct"]}/{report["n_samples"]}), '
+                     f'NMI = {result["nmi"]:.4f}, ARI = {result["ari"]:.4f}, '
                      f'mapping={result["cluster_to_label"]}')
     lines.extend((f'Report: {report_path}', f'Atlas: {atlas_path}'))
     return lines
@@ -144,6 +150,12 @@ def main():
         'by_label': chosen,
         'all_facet_label_accuracies': {
             f'facet{j}': {name: scores[j][k]['accuracy'] for k, name in enumerate(names)}
+            for j in range(2)},
+        'all_facet_label_nmis': {
+            f'facet{j}': {name: scores[j][k]['nmi'] for k, name in enumerate(names)}
+            for j in range(2)},
+        'all_facet_label_aris': {
+            f'facet{j}': {name: scores[j][k]['ari'] for k, name in enumerate(names)}
             for j in range(2)},
         'latent_cluster_centers': {
             f'facet{j}': model.mu_p_z_j_c_j_list[j].detach().cpu().T.tolist()

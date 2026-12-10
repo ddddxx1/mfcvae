@@ -23,15 +23,16 @@ export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 export PYTHONPATH="$PWD:$PWD/evaluation${PYTHONPATH:+:$PYTHONPATH}"
 source "$PROJECT_DIR/notify/notify.sh"
-RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/gtsrb/separation/continuous}"  # pathchange
+RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/gtsrb}"  # pathchange
 
 # 每个数组任务一个模型。编辑此列表，或在脚本后传递模型路径。
 # 单个：sbatch --array=0 SCRIPT [MODEL_PATH]
 # 多个：sbatch --array=0-2 SCRIPT MODEL0 MODEL1 MODEL2
 MODEL_PATHS=( # pathchange
-    "wandb/run-ENRCgtsrb-separation/continuous/run-20261122_201508-6a0t88cp/files/save_dict.pt"
-#    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-7aw3kapo/files/save_dict.pt"
-#    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-tj8xqpvu/files/save_dict.pt"
+    # Existing reports identify these continuous + ROI runs as seeds 0, 1, 2.
+    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-2pfxug2j/files/save_dict.pt"
+    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-7aw3kapo/files/save_dict.pt"
+    "wandb/run-ENRCgtsrb-main-v1/run-20261122_181835-tj8xqpvu/files/save_dict.pt"
 )
 if (( $# > 0 )); then
     MODEL_PATHS=("$@")
@@ -61,6 +62,7 @@ send_bark "集群任务开始 🔛" \
     --model_path "$MODEL_PATH" \
     --data_root "$JOB_TMP/gtsrb" \
     --results_dir "$RESULTS_DIR" \
+    --output_prefix "seed${TASK_ID}" \
     --device cuda:0 \
     --batch_size 500 \
     --split test

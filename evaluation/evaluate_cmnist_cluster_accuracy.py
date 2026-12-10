@@ -6,7 +6,9 @@
         --device cuda:0 --results_dir /nfs/data8/dong/mfcvae/results/ENRC
 
 Cluster Accuracy 在评估集上通过匈牙利算法，将簇编号与数字标签一对一匹配，
-再计算正确样本所占比例。这里没有训练额外的分类器，也不计算 NMI。
+再计算正确样本所占比例。NMI 使用原始簇编号与真实数字标签计算，采用算术平均归一化。
+ARI 同样直接比较原始簇编号与真实标签，并调整随机聚类的一致性。
+这里没有训练额外的分类器；Accuracy、NMI 和 ARI 同时写入 JSON、标准输出和中心解码图。
 聚类中心指模型学习到的 p(z_j | c_j) 的潜变量均值；中心解码图由两个 facet
 各取一个中心组合而成，不是数据集中的真实图片。
 """
@@ -24,6 +26,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment    # 求簇与数字之间的一对一最优匹配
+from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 from datasets_enrc import Fast_CMNIST
 from debug_cmnist_inference import infer, set_final_progressive_state
@@ -47,7 +50,7 @@ def parse_args():
 def matched_accuracy(predicted, truth, n_clusters):
     """
     单套clustering准确率
-    把“簇编号”和“真实类别”做一次最优的一对一配对.计算一对一 Cluster Accuracy，并返回簇到数字的映射和诊断数据。
+    计算一对一 Cluster Accuracy 和无需标签映射的 NMI、ARI，并返回映射和诊断数据。
     """
     n_digits = 10
     # counts[c, d]：真实数字为 d、同时被模型分到簇 c 的图片数量。
@@ -62,6 +65,9 @@ def matched_accuracy(predicted, truth, n_clusters):
     return {
         # 此处的匹配和准确率都基于传入的评估集；不是训练集学映射、测试集验证。
         "accuracy": correct / len(truth),
+        # NMI、ARI 对簇编号的置换不敏感，直接比较原始预测簇与真实标签。
+        "nmi": float(normalized_mutual_info_score(truth, predicted, average_method="arithmetic")),
+        "ari": float(adjusted_rand_score(truth, predicted)),
         "correct": correct,
         "cluster_to_digit": mapping.tolist(),
         "contingency_cluster_by_digit": counts.tolist(),
@@ -110,7 +116,8 @@ def evaluation_summary(report, report_path, atlas_path):
         result = report["by_label"][side]
         facet = report[f"facet_for_{side}"]
         lines.append(f"{side}: facet {facet}, Cluster Accuracy = {result['accuracy']:.4f} "
-                     f"({result['correct']}/{report['n_samples']})")
+                     f"({result['correct']}/{report['n_samples']}), NMI = {result['nmi']:.4f}, "
+                     f"ARI = {result['ari']:.4f}")
         lines.append(f"  cluster -> digit: {result['cluster_to_digit']}")
         lines.append(f"  cluster sizes:    {result['cluster_size']}")
     lines.extend((f"Center vectors and counts: {report_path}",
@@ -274,6 +281,14 @@ def main():
         "all_facet_label_accuracies": {
             f"facet{j}": {"left": scores[j][0]["accuracy"],
                            "right": scores[j][1]["accuracy"]} for j in range(2)
+        },
+        "all_facet_label_nmis": {
+            f"facet{j}": {"left": scores[j][0]["nmi"],
+                           "right": scores[j][1]["nmi"]} for j in range(2)
+        },
+        "all_facet_label_aris": {
+            f"facet{j}": {"left": scores[j][0]["ari"],
+                           "right": scores[j][1]["ari"]} for j in range(2)
         },
         "latent_cluster_centers": {
             f"facet{j}": model.mu_p_z_j_c_j_list[j].detach().cpu().T.tolist()
