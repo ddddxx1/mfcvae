@@ -3,16 +3,22 @@ from mfcvae import MFCVAE
 import torch
 from torchvision.datasets import MNIST, SVHN
 from datasets import Fast_3DShapes
+from datasets_enrc import Fast_CMNIST, Fast_Stickfigures, Fast_GTSRB, Fast_NRObjects
 import torchvision
 from torchvision import transforms
 
 
-def load_model_from_save_dict(save_dict_path, map_location='cuda:0'):
+def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigures_file=None):
 
-    save_dict = torch.load(save_dict_path, map_location)
+    try:
+        save_dict = torch.load(save_dict_path, map_location=map_location, weights_only=False)
+    except TypeError:
+        save_dict = torch.load(save_dict_path, map_location=map_location)
     state_dict = save_dict['state_dict']
     args = save_dict['args']
     args.device = map_location
+    if stickfigures_file is not None and args.dataset == 'fast_stickfigures':
+        args.stickfigures_file = stickfigures_file
 
     device = torch.device(args.device)
 
@@ -49,7 +55,48 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0'):
         likelihood_model = 'Gaussian'
         activation_x_hat_z = None  # 'sigmoid'  # 'sigmoid'  #  None  # 'sigmoid'
         n_labels = len(args.factors_label_list)
-
+    elif args.dataset == 'fast_cmnist':
+        target_size = getattr(args, 'cmnist_image_size', 56)
+        height, width = target_size, target_size
+        n_labels = 2
+        chosen_attr_list = ['left_digit', 'right_digit']
+        n_true_classes = [10, 10]
+        cmap = 'grey'
+        in_channels = 1
+        in_dim = height * width * in_channels
+        likelihood_model = 'Gaussian'
+        activation_x_hat_z = 'sigmoid'
+    elif args.dataset == 'fast_gtsrb':
+        height, width = 32, 32
+        n_labels = 2
+        chosen_attr_list = ['type', 'color']
+        n_true_classes = [4, 2]
+        cmap = 'viridis'
+        in_channels = 3
+        in_dim = 32 * 32 * in_channels
+        likelihood_model = 'Gaussian'
+        activation_x_hat_z = 'sigmoid'
+    elif args.dataset == 'fast_nr_objects':
+        height, width = 32, 32
+        n_labels = len(args.factors_label_list)
+        chosen_attr_list = list(args.factors_label_list)
+        n_true_classes = [len(Fast_NRObjects.LABEL_NAMES[Fast_NRObjects.FACTOR_NAMES.index(name)])
+                          for name in chosen_attr_list]
+        cmap = 'viridis'
+        in_channels = 3
+        in_dim = 32 * 32 * in_channels
+        likelihood_model = 'Gaussian'
+        activation_x_hat_z = 'sigmoid'
+    elif args.dataset == 'fast_stickfigures':
+        height, width = 20, 20
+        n_labels = 2
+        chosen_attr_list = list(Fast_Stickfigures.FACTOR_NAMES)
+        n_true_classes = list(Fast_Stickfigures.N_CLASSES)
+        cmap = 'grey'
+        in_channels = 1
+        in_dim = 20 * 20 * in_channels
+        likelihood_model = 'Gaussian'
+        activation_x_hat_z = 'sigmoid'
 
     # other dataset-specific hyperparams
     if args.dataset == 'fast_mnist':
@@ -63,6 +110,28 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0'):
                                                      factors_variation_dict=args.factors_variation_dict,
                                                      factors_label_list=args.factors_label_list)
         n_train_batches_per_epoch = int(len(train_data) / args.batch_size)
+    elif args.dataset == 'fast_cmnist':
+        target_size = getattr(args, 'cmnist_image_size', 56)
+        train_data = Fast_CMNIST(train=True, target_size=target_size,
+                                 train_frac=getattr(args, 'cmnist_train_frac', 5/6),
+                                 seed=getattr(args, 'seed', 42), device='cpu')
+        n_train_batches_per_epoch = int(len(train_data) / args.batch_size)
+    elif args.dataset == 'fast_gtsrb':
+        train_data = Fast_GTSRB(root=getattr(args, 'gtsrb_root', 'data/enrc_data/gtsrb'),
+                                train=True, train_frac=getattr(args, 'gtsrb_train_frac', 0.8),
+                                seed=getattr(args, 'seed', 42), device='cpu')
+        n_train_batches_per_epoch = int(len(train_data) / args.batch_size)
+    elif args.dataset == 'fast_nr_objects':
+        train_data = Fast_NRObjects(root=getattr(args, 'nr_objects_root', 'data/enrc_data/nr_objects'),
+                                train=True, train_frac=getattr(args, 'nr_objects_train_frac', 0.8),
+                                seed=getattr(args, 'seed', 42), device='cpu')
+        n_train_batches_per_epoch = (len(train_data) + args.batch_size - 1) // args.batch_size
+    elif args.dataset == 'fast_stickfigures':
+        train_data = Fast_Stickfigures(
+            data_file=getattr(args, 'stickfigures_file', 'data/enrc_data/stickfigures/stickfigures_3sub.data'),
+            train=True, train_frac=getattr(args, 'stickfigures_train_frac', 0.8),
+            seed=getattr(args, 'seed', 42), device='cpu')
+        n_train_batches_per_epoch = (len(train_data) + args.batch_size - 1) // args.batch_size
     # print("n_train_batches_per_epoch: ", n_train_batches_per_epoch)
 
 
