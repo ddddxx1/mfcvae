@@ -59,7 +59,7 @@ the training script and other network related operations are using *PyTorch*.
 3. **交替聚类**。前 1/3 轮预热后，用训练集各路连续均值做 KMeans，簇数按配置中的 `n_clusters_j_list` 分别设置。固定中心，每批重新分配最近中心，平方距离与重建、KL、HSIC 一起回传。每轮按固定样本顺序比较簇号。平均变化率低于 0.0005 且两路都使用多个簇时提前结束。训练全程不使用类别标签。
 4. **连接 MFCVAE**。冻结 DDMC 后，取连续均值和最可能的离散角度，解码出两张图。逐像素取均值作为 `MFCVAE.encode()` 中编码器的唯一输入。两路簇号用于分析，MFCVAE 仍独立聚类并以原图为重建目标。GMM 初始化、训练及评估使用同一个前端。评估不会重新拟合中心。
 
-默认 `--ddmc_epochs 30 --ddmc_beta 30`。20×20 的 Stickfigures 使用 `60` 和 `1`，减轻小图上 KL 约束相对于重建项过强的问题。轮数是上限。要跑原版对照，传 `--ddmc_enabled false`。要跑之前固定混合比例、三个视图分别编码再平均特征的版本，传 `--ddmc_enabled false --multiview_enabled true`。只有旧版使用 `multiview_mix_weight`。
+默认 `--ddmc_epochs 30 --ddmc_beta 30`。20×20 的 Stickfigures 使用 `60` 和 `1`，减轻小图上 KL 约束相对于重建项过强的问题。轮数是上限。要跑原版对照，传 `--ddmc_enabled false`。
 
 ### 评估与读图
 

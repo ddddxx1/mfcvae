@@ -9,8 +9,6 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from multiview import MultiViewFrontend
-
 
 def hsic(views):
     """用线性核测量两个视图的依赖程度。先中心化，再按像素数归一化以兼容不同尺寸。"""
@@ -29,9 +27,17 @@ class DDMC(nn.Module):
         super().__init__()
         if len(clusters) != 2:
             raise ValueError('ENRC 的 DDMC 需要两个聚类角度')
-        # 复用已有的增强操作。固定比例设为零，原图与增强图的比例由下面两个参数学习。
-        self.augment = MultiViewFrontend(in_dim, 0, brightness, contrast)
-        channels, side, _ = self.augment.image_shape
+        if not (0 <= brightness <= 1 and 0 <= contrast <= 1):
+            raise ValueError('DDMC brightness and contrast must be in [0, 1]')
+        self.brightness = brightness
+        self.contrast = contrast
+        for channels in (1, 3):
+            side = int(math.sqrt(in_dim // channels))
+            if channels * side ** 2 == in_dim:
+                break
+        else:
+            raise ValueError('DDMC requires square grayscale or RGB images')
+        self.image_shape = (channels, side, side)
         self.mix_logits = nn.Parameter(torch.tensor([0.85, -0.85]))
         # 20×20 只下采样两次，32×32 和 56×56 下采样三次，解码时逐层恢复尺寸。
         widths = [channels, 32, 64] + ([64] if side % 8 == 0 else [])
@@ -57,10 +63,24 @@ class DDMC(nn.Module):
     def centers(self):
         return self.centers0, self.centers1
 
+    def _mix_views(self, x):
+        """训练时逐图随机调整光照，冻结后固定光照。两路混合比例均由 DDMC 学习。"""
+        image = x.reshape(x.size(0), *self.image_shape)
+        if self.training:
+            shape = (image.size(0), 1, 1, 1)
+            brightness = 1 + (2 * torch.rand(shape, device=x.device, dtype=x.dtype) - 1) * self.brightness
+            contrast = 1 + (2 * torch.rand(shape, device=x.device, dtype=x.dtype) - 1) * self.contrast
+        else:
+            brightness = 1 + self.brightness
+            contrast = 1 - self.contrast
+        mean = image.mean(dim=(-2, -1), keepdim=True)
+        light = (((image - mean) * contrast + mean) * brightness).clamp(0, 1)
+        blur = F.avg_pool2d(F.pad(image, (1, 1, 1, 1), mode='replicate'), 3, stride=1)
+        return [w * image + (1 - w) * aug
+                for w, aug in zip(self.mix_logits.sigmoid(), (light, blur))]
+
     def encode_views(self, x):
-        original, light, blur = self.augment(x.reshape(-1, *self.augment.image_shape))
-        views = [w * original + (1 - w) * aug
-                 for w, aug in zip(self.mix_logits.sigmoid(), (light, blur))]
+        views = self._mix_views(x)
         hidden = self.encoder(torch.cat(views)).chunk(2)
         means, logvars = [], []
         for head, h in zip(self.posterior, hidden):

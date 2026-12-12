@@ -66,8 +66,8 @@ class DDMCReport:
             'nmi_by_view_and_label': [
                 [normalized_mutual_info_score(view, label) for label in labels.T] for view in ids.T],
             'beta': getattr(args, 'ddmc_beta', 30.),
-            'brightness': self.frontend.augment.brightness,
-            'contrast': self.frontend.augment.contrast,
+            'brightness': self.frontend.brightness,
+            'contrast': self.frontend.contrast,
             'steps_png': path.name,
             'steps': ['原图', '亮度对比度混合', '模糊混合', '重建一', '重建二', '两路均值进入编码器', '与原图的绝对差'],
             'encoder_input_mae': values[0], 'sample_weighted_batch_hsic': values[1],
