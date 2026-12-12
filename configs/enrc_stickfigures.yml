@@ -11,6 +11,9 @@ cov_type_p_z_c: diag
 data_init: false
 dataset: fast_stickfigures
 dataset_on_gpu: true
+ddmc_enabled: true # 先训练 DDMC，冻结后将两路重建的均值交给 MFCVAE
+ddmc_beta: 1.0 # 20×20 小图的重建损失较小，降低 KL 约束强度
+ddmc_epochs: 60 # 包括前 1/3 轮预热，聚类稳定可提前结束
 stickfigures_file: data/enrc_data/stickfigures/stickfigures_3sub.data
 stickfigures_train_frac: 0.8
 factors_label_list: [upper_body, lower_body]

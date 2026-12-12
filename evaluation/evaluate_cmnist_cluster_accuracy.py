@@ -31,6 +31,7 @@ from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 from datasets_enrc import Fast_CMNIST
 from debug_cmnist_inference import infer, set_final_progressive_state
 from load_model import load_model_from_save_dict
+from ddmc_report import DDMCReport
 
 
 def parse_args():
@@ -258,6 +259,8 @@ def main():
         seed=getattr(run_args, "seed", 42), device="cpu",
     )
     # 每个 facet 分别输出一组簇概率；labels[:, 0/1] 对应左/右真实数字。
+    # 在实际编码时同步记录 DDMC 中间结果，旧模型不会额外生成文件。
+    trace = DDMCReport(model.ddmc)
     probabilities, labels = infer(model, dataset, run_args.model_type, args.batch_size)
     if labels.ndim != 2 or labels.shape[1] != 2 or len(labels) == 0:
         raise ValueError(f"Expected nonempty [N, 2] labels; got {labels.shape}")
@@ -305,6 +308,7 @@ def main():
         raise ValueError("--output_prefix must be a nonempty filename prefix without path separators")
     # seed0/seed1/seed2 等前缀避免多个任务写入同名结果文件。
     report_path = output_dir / f"{output_prefix}_cluster_accuracy_and_centers.json"
+    trace.save(report, run_args, output_dir, output_prefix, labels)
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
                            encoding="utf-8")
     atlas_path = output_dir / f"{output_prefix}_cluster_center_atlas.png"

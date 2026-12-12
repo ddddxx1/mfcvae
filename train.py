@@ -32,6 +32,8 @@ def train():
     else:
         from boilr.nn.init import data_dependent_init
     from mfcvae import MFCVAE
+    # 多视图选项的默认值和读取函数，训练、模型加载共用同一套规则。
+    from multiview import MULTIVIEW_DEFAULTS, multiview_model_kwargs
 
     torch.backends.cudnn.benchmark = True  # for potential speedup, see https://www.reddit.com/r/MachineLearning/comments/kvs1ex/d_here_are_17_ways_of_making_pytorch_training/ (6.)
 
@@ -76,6 +78,19 @@ def train():
                         help="Use a color-only decoder driven by z1 or its hard cluster assignment")
 
     # model
+    parser.add_argument('--ddmc_enabled', type=str2bool, nargs='?', const=True, default=False)
+    parser.add_argument('--ddmc_beta', type=float, default=30., help='DDMC 连续和离散 KL 容量约束的强度')
+    parser.add_argument('--ddmc_epochs', type=int, default=30, help='DDMC 预训练最大轮数（包括预热）')
+    # 新增的命令行选项：不传开关时默认关闭，显式传 true/false 可与原版对比。
+    # mix_weight 是混合图中原图的比例；brightness/contrast 是两种增强的变化强度。
+    parser.add_argument('--multiview_enabled', type=str2bool, nargs='?', const=True,
+                        default=False, help='Enable original/photometric/blur views with shared-encoder feature averaging')
+    parser.add_argument('--multiview_mix_weight', type=float, default=0.7,
+                        help='Original-image fraction in mixed views, in [0,1]')
+    parser.add_argument('--multiview_brightness', type=float, default=0.15,
+                        help='Relative brightness augmentation strength, in [0,1]')
+    parser.add_argument('--multiview_contrast', type=float, default=0.15,
+                        help='Relative contrast augmentation strength, in [0,1]')
     parser.add_argument('--J_n_mixtures', type=int, default=2, metavar='N', help='J - number of clusterings/facets/mixtures')
     parser.add_argument('--z_j_dim_list', type=list, default=[5, 5], metavar='N',
                         help='dimension of each z_j variable')
@@ -201,6 +216,12 @@ def train():
         argument == '--seed' or argument.startswith('--seed=')
         for argument in sys.argv[1:]
     ) else None
+    # 先记住用户在命令行明确填写的多视图选项。
+    # 后面的 YAML 读取会替换 args，若不单独保留，命令行开关就可能被配置文件覆盖。
+    frontend_defaults = dict(MULTIVIEW_DEFAULTS, ddmc_enabled=False, ddmc_epochs=30, ddmc_beta=30.)
+    cli_multiview = {name: getattr(args, name) for name in frontend_defaults
+                     if any(argument == '--' + name or argument.startswith('--' + name + '=')
+                            for argument in sys.argv[1:])}
     print("args not parsed in train: ", unknown)
 
    # load config dictionary instead
@@ -244,6 +265,10 @@ def train():
     # user-requested seed cannot silently be replaced by the YAML value.
     if cli_seed is not None:
         args.seed = cli_seed
+    # YAML 和 W&B 实验配置读取完后再合并：命令行明确指定的值优先，
+    # 其次使用配置中的值；旧配置缺少这些字段时，补上默认值（总开关关闭）。
+    for name, default in frontend_defaults.items():
+        setattr(args, name, cli_multiview.get(name, getattr(args, name, default)))
 
     # sweep configs updating args configs
     if 'z_dim' in wandb.config.keys():
@@ -330,6 +355,8 @@ def train():
 
     if args.wandb_mode == 'disabled':
         run_name = f'disabled_seed{args.seed}'
+        if args.ddmc_enabled:
+            run_name += f'_ddmc_{args.dataset}_{args.model_type}_' + 'x'.join(map(str, args.n_clusters_j_list))
         if cli_gtsrb_facet1_dim is not None or color_decoder is not None:
             run_name += f'_facet1dim{args.z_j_dim_list[1]}_{color_decoder or "standard"}'
         if args.ROI:
@@ -570,10 +597,17 @@ def train():
                         do_progressive_training=args.do_progressive_training,
                         n_epochs_per_progressive_step=args.n_epochs_per_progressive_step, n_batches_fade_in=args.n_batches_fade_in, gamma_kl_z_pretrain=args.gamma_kl_z_pretrain, gamma_kl_c_pretrain=args.gamma_kl_c_pretrain,
                         activation=args.activation, do_fc_batch_norm=args.do_fc_batch_norm,
-                        gtsrb_color_decoder=color_decoder)
+                        gtsrb_color_decoder=color_decoder,
+                        # 把合并后的开关和增强强度交给模型，随后也会随 args 保存到模型文件。
+                        ddmc_enabled=args.ddmc_enabled, **multiview_model_kwargs(args))
 
     print("Initialize model randomly (from scratch)...")
     mfcvae.initialize_fc_layers()
+    if mfcvae.ddmc is not None:
+        # 第一阶段只看训练集，不读取标签。保存逐轮诊断，供独立评估脚本展示。
+        args.ddmc_history = mfcvae.ddmc.to(device).fit(
+            train_loader, args.ddmc_epochs, args.seed, args.ddmc_beta)
+        mfcvae.ddmc.cpu()
     if args.data_init:
         t = [train_data[i] for i in range(args.batch_size)]
         t = torch.stack(tuple(t[i][0] for i in range(len(t)))).to("cpu")
@@ -583,6 +617,11 @@ def train():
             t = t.float()
         # Use batch for data dependent init
         with torch.no_grad():
+            # boilr 会重新初始化所有子层。先处理这批图片，再暂时摘下已训练好的 DDMC。
+            frontend = mfcvae.ddmc
+            if frontend is not None:
+                t = frontend(t)
+                mfcvae.ddmc = None
             init_do_progressive_training = mfcvae.do_progressive_training
             mfcvae.do_progressive_training = False
             mfcvae.encoder.do_progressive_training = False
@@ -591,6 +630,7 @@ def train():
             data_dependent_init(mfcvae, {'x': t,
                                         'epoch': 0,
                                         'batch_idx': 0})
+            mfcvae.ddmc = frontend
             mfcvae.do_progressive_training = init_do_progressive_training
             mfcvae.do_progressive_training = args.do_progressive_training
             mfcvae.encoder.do_progressive_training = args.do_progressive_training
@@ -936,6 +976,11 @@ def train():
         if args.do_test_during_training or (not args.do_test_during_training and epoch == args.n_epochs - 1):
             with torch.no_grad():
                 mfcvae.eval()  # changes model to evaluation mode (e.g. dropout, batch norm affected)
+                # 只在最后一次测试收集处理过程，避免每轮都生成一组大图。
+                trace = None
+                if mfcvae.ddmc is not None and epoch == args.n_epochs - 1:
+                    from evaluation.ddmc_report import DDMCReport
+                    trace = DDMCReport(mfcvae.ddmc)
                 eval_loss = 0.
                 y_true_list, y_pred_j_list = [], [[] for j in range(mfcvae.J_n_mixtures)]
 
@@ -1029,6 +1074,13 @@ def train():
                                 vis_recon_logging_list_done[i] = True
 
                 y_true_all = np.concatenate(y_true_list)
+                if trace is not None:
+                    import json
+                    from pathlib import Path
+                    report = {'n_samples': len(y_true_all), 'dataset': args.dataset, 'split': 'test'}
+                    trace.save(report, args, Path(save_dir), 'test', y_true_all)
+                    (Path(save_dir) / 'test_ddmc.json').write_text(
+                        json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
                 y_pred_j_cat_list = []
                 eval_acc_j_l_list, conf_mat_j_l_list = [[] for j in range(mfcvae.J_n_mixtures)], [[] for j in range(mfcvae.J_n_mixtures)]
                 y_pred_j_count_list, y_pred_j_count_dict_list = [], []

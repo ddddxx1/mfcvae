@@ -38,6 +38,45 @@ the training script and other network related operations are using *PyTorch*.
 
 **[Click here for training runs reproducing our main results (Weights&Biases)](https://wandb.ai/clustering/mfcvae)**.
 
+## ENRC 的 DDMC 前端
+
+六份 ENRC 配置都默认打开 `ddmc_enabled`。从项目根目录运行原来的训练命令即可，训练脚本会依次训练 DDMC 和 MFCVAE。旧 checkpoint 缺少这个字段时仍走原来的路径。要评估新前端，需要重新训练并使用新保存的 `save_dict.pt`。
+
+| 数据集 | configs 下的配置 | evaluation 下的评估脚本 |
+| --- | --- | --- |
+| CMNIST 双数字 | enrc_cmnist.yml 或 enrc_cmnist_fc.yml | evaluate_cmnist_cluster_accuracy.py |
+| Stickfigures 火柴人 | enrc_stickfigures.yml | evaluate_stickfigures_cluster_accuracy.py |
+| GTSRB 交通标志 | enrc_gtsrb.yml | evaluate_gtsrb_cluster_accuracy.py |
+| NRObjects 颜色和材质 | enrc_nr_objects_1.yml | evaluate_nr_objects_cluster_accuracy.py |
+| NRObjects 颜色和形状 | enrc_nr_objects_2.yml | evaluate_nr_objects_cluster_accuracy.py |
+
+### 一张图如何进入编码器
+
+实现参照 [DDMC 论文第 3 节](https://arxiv.org/abs/2402.05310)和[作者代码](https://github.com/Alexander-Yao/DDMC)。下面的两阶段连接方式、增强组合、尺寸适配和训练轮数是本项目的实验设计。
+
+1. **粗粒度解耦**。在 `ddmc.py` 中，同一张图分别调整亮度和对比度、做 3×3 平均模糊。每路都有独立的可学习原图占比 w，混合图为 w × 原图 + (1 − w) × 增强图。线性核 HSIC 衡量两路混合图的依赖程度，核按像素数归一化。训练时随机调整光照，推理时固定系数。增强不改变左右或上下位置。
+2. **细粒度解耦**。共享卷积 VAE 为每路估计 10 维连续变量，拼接两路隐藏特征预测共享的离散角度。训练用高斯重参数化和 Gumbel-Softmax 采样，分别重建两张混合图。连续和离散 KL 的目标容量在预热期逐步增至 5 和 ln(2)，每路约束强度按相对重建误差缩放。
+3. **交替聚类**。前 1/3 轮预热后，用训练集各路连续均值做 KMeans，簇数按配置中的 `n_clusters_j_list` 分别设置。固定中心，每批重新分配最近中心，平方距离与重建、KL、HSIC 一起回传。每轮按固定样本顺序比较簇号。平均变化率低于 0.0005 且两路都使用多个簇时提前结束。训练全程不使用类别标签。
+4. **连接 MFCVAE**。冻结 DDMC 后，取连续均值和最可能的离散角度，解码出两张图。逐像素取均值作为 `MFCVAE.encode()` 中编码器的唯一输入。两路簇号用于分析，MFCVAE 仍独立聚类并以原图为重建目标。GMM 初始化、训练及评估使用同一个前端。评估不会重新拟合中心。
+
+默认 `--ddmc_epochs 30 --ddmc_beta 30`。20×20 的 Stickfigures 使用 `60` 和 `1`，减轻小图上 KL 约束相对于重建项过强的问题。轮数是上限。要跑原版对照，传 `--ddmc_enabled false`。要跑之前固定混合比例、三个视图分别编码再平均特征的版本，传 `--ddmc_enabled false --multiview_enabled true`。只有旧版使用 `multiview_mix_weight`。
+
+### 评估与读图
+
+训练最后一次测试会在模型保存目录写入 `test_ddmc_steps.png` 和 `test_ddmc.json`。独立评估时把下面的模型路径换成实际 checkpoint，不同实验使用不同前缀。
+
+```bash
+mkdir -p results/ddmc
+PYTHONPATH="$PWD:$PWD/evaluation" python evaluation/evaluate_cmnist_cluster_accuracy.py \
+    --model_path /path/to/save_dict.pt --device cpu \
+    --results_dir results/ddmc --output_prefix cmnist_seed0
+```
+
+- `*_ddmc_steps.png` 每行是一张样本，依次显示原图、两路混合、两路重建、编码器实际输入、与原图的绝对差。来自同一次推理的首批最多六张图。
+- `*_cluster_accuracy_and_centers.json` 的 `ddmc` 部分保留混合比例、像素平均绝对误差、按样本数加权的批次 HSIC、角度概率、每路簇人数、到中心的平均距离和示例的连续均值。比较 HSIC 时保持评估批大小和顺序一致。
+- `training_history` 记录每轮损失、权重及聚类阶段的簇号变化率。`active_clusters` 为 1 表示所有样本都落入同一簇。`between_views_ari` 接近 1 表示两路分组接近相同。`nmi_by_view_and_label` 的行代表 DDMC 视图，列按数据集标签顺序排列。以上指标帮助判断前端有没有学到不同信息。最终 MFCVAE 的准确率、NMI 和 ARI 仍看 `by_label`。
+- `*_cluster_center_atlas.png` 是 MFCVAE 解码簇中心的结果。它与 DDMC 中间处理图分别保存。
+
 ## Installation
 
 ### Anaconda environment

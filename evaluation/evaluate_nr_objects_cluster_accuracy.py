@@ -20,6 +20,7 @@ from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 from datasets_enrc import Fast_NRObjects
 from debug_cmnist_inference import infer, set_final_progressive_state
 from load_model import load_model_from_save_dict
+from ddmc_report import DDMCReport
 
 
 def matched_accuracy(predicted, truth, n_clusters, n_classes):
@@ -133,6 +134,8 @@ def main():
                          train_frac=getattr(run_args, 'nr_objects_train_frac', 0.8),
                          seed=getattr(run_args, 'seed', 42), device='cpu',
                          factors_label_list=names)
+    # 在实际编码时同步记录 DDMC 中间结果，旧模型不会额外生成文件。
+    trace = DDMCReport(model.ddmc)
     probabilities, labels = infer(model, dataset, run_args.model_type, args.batch_size)
     if labels.ndim != 2 or labels.shape[1] != 2 or not len(labels):
         raise ValueError(f'Expected nonempty [N, 2] labels, got {labels.shape}')
@@ -168,6 +171,7 @@ def main():
     if not prefix or '/' in prefix or '\\' in prefix:
         raise ValueError('Invalid output prefix')
     report_path = output_dir / f'{prefix}_cluster_accuracy_and_centers.json'
+    trace.save(report, run_args, output_dir, prefix, labels)
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
 
     atlas_path = output_dir / f'{prefix}_cluster_center_atlas.png'

@@ -12,6 +12,9 @@ from utils import softplus_inverse_numpy  #  build_fc_network, build_cnn_network
 from conv_vlae import CONVvlaeEncoderCelebA, CONVvlaeDecoderCelebA, GTSRBColorDecoder
 from models_fc import FCsharedEncoder, FCSharedDecoder, FCseparateEncoders, FCvlaeEncoder, FCvlaeDecoder
 from typing import List
+# 新增的图片增强模块：准备同一张图的多个版本，供原来的编码器提取特征。
+from multiview import MultiViewFrontend
+from ddmc import DDMC
 
 
 class MFCVAE(nn.Module):
@@ -24,7 +27,10 @@ class MFCVAE(nn.Module):
                  fix_pi_p_c: bool = False, facet_to_fix_pi_p_c: str = "all",
                  n_batches_fade_in: int = 15000, gamma_kl_z_pretrain: float = 0.0, gamma_kl_c_pretrain: float = 0.0,
                  do_progressive_training: bool = True, fixed_var_init: float = 0.01,
-                 activation: str = 'relu', do_fc_batch_norm: bool = False, gtsrb_color_decoder=None):
+                 activation: str = 'relu', do_fc_batch_norm: bool = False, gtsrb_color_decoder=None,
+                 multiview_enabled: bool = False, multiview_mix_weight: float = 0.7,
+                 multiview_brightness: float = 0.15, multiview_contrast: float = 0.15,
+                 ddmc_enabled: bool = False):
         """
         Initialize MFCVAE model.
 
@@ -55,6 +61,10 @@ class MFCVAE(nn.Module):
            activation: activation function to use in all fc and conv layers.
            do_fc_batch_norm: whether to have a batch norm layer in the build_fc_network(...) network function or not.
            gtsrb_color_decoder: Optional palette source, 'continuous' or 'cluster'.
+           multiview_enabled: 多视图总开关，默认关闭；开启后融合多个视图的编码特征。
+           multiview_mix_weight: 增强混合图中原图的比例；0.7 表示保留 70% 原图。
+           multiview_brightness: 亮度变化强度；0.15 表示训练时乘以 0.85 到 1.15 的随机系数。
+           multiview_contrast: 对比度变化强度，取值范围和亮度强度一样，均为 [0, 1]。
         """
         super(MFCVAE, self).__init__()
         # dimensions
@@ -84,6 +94,16 @@ class MFCVAE(nn.Module):
         self.activation = activation
         self.do_fc_batch_norm = do_fc_batch_norm
         self.gtsrb_color_decoder = gtsrb_color_decoder
+        # DDMC 和早期三视图对照实验互斥。加载 checkpoint 时前端默认冻结。
+        if ddmc_enabled and multiview_enabled:
+            raise ValueError('请只开启 ddmc_enabled 和 multiview_enabled 中的一个')
+        self.ddmc = (DDMC(in_dim, n_clusters_j_list, multiview_brightness, multiview_contrast)
+                     .eval().requires_grad_(False) if ddmc_enabled else None)
+        # 下面是旧版三视图对照实验。
+        # 前端没有额外可学习参数，原来的聚类先验和解码器无需改变。
+        self.multiview_frontend = (MultiViewFrontend(
+            in_dim, multiview_mix_weight, multiview_brightness, multiview_contrast
+        ) if multiview_enabled else None)
         if gtsrb_color_decoder is not None and (
             gtsrb_color_decoder not in ('continuous', 'cluster')
             or model_type != 'conv_vlae' or in_dim != 3072
@@ -339,6 +359,13 @@ class MFCVAE(nn.Module):
         return alpha_enc_fade_in_list, alpha_dec_fade_in_list, gamma_kl_z_list, gamma_kl_c_list
 
 
+    def train(self, mode=True):
+        # 父模型切换为训练模式时，已经学好的 DDMC 仍使用确定性的推理路径。
+        super().train(mode)
+        if self.ddmc is not None:
+            self.ddmc.eval()
+        return self
+
     def encode(self, x: torch.tensor):
         """
         Estimate parameters of q(z_j | x), and sample from these distribution.
@@ -349,7 +376,29 @@ class MFCVAE(nn.Module):
         Returns:
             mu and log(variance) of q(z_j | x) (as list), each tensor of dimension (self.z_dim).
         """
-        h_list = self.encoder(x)
+        if self.ddmc is not None:
+            # GMM 初始化、训练和评估都在这里经过 DDMC。原图 x 留给 MFCVAE 算重建损失。
+            h_list = self.encoder(self.ddmc(x))
+        elif self.multiview_frontend is None:
+            # 对照实验：关闭开关时，仍然只把原图交给原来的 encoder（编码器）。
+            h_list = self.encoder(x)
+        else:
+            # 只改变编码器看到的内容，不改传入的 x。
+            # 训练代码仍用原来的 x 计算重建误差，所以模型要还原的答案始终是原图。
+            views = self.multiview_frontend(x)
+            if len(views) == 1:
+                # 混合比例为 1 时，前端只返回原图，等同于单视图编码。
+                h_list = self.encoder(views[0])
+            else:
+                # 例如原来一批有 B 张图，三个视图拼成 3B 张图，一次送入同一个编码器。
+                # 三个视图共享网络参数；若网络含批归一化，也只更新一次批统计量。
+                h_views = self.encoder(torch.cat(views, dim=0))
+                # facet 可以理解为一种聚类角度，如“左边数字”和“右边数字”。
+                # 每个角度都把同一样本的三个视图特征取平均，得到 B 份融合特征。
+                # 这里平均的是特征，不是把不同样本混合，也没有指定某个视图只属于某个角度。
+                h_list = [h.reshape(len(views), x.shape[0], -1).mean(dim=0)
+                          for h in h_views]
+        # 后面继续使用原来的均值/方差预测层、潜变量和聚类计算。
         if self.do_progressive_training and self.model_type == 'fc_per_facet_enc_shared_dec':
             h_list = [h * self.alpha_enc_fade_in_list[idx] for idx, h in enumerate(h_list)]
 

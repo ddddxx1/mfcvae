@@ -11,6 +11,8 @@ cov_type_p_z_c: full
 data_init: true
 dataset: fast_gtsrb
 dataset_on_gpu: true
+ddmc_enabled: true # 先训练 DDMC，冻结后将两路重建的均值交给 MFCVAE
+ddmc_epochs: 30 # 包括前 1/3 轮预热，聚类稳定可提前结束
 gtsrb_root: data/enrc_data/gtsrb
 ROI: true # 使用每类 GT-xxxxx.csv 裁剪标志，并缩放到当前图像大小。
 gtsrb_train_frac: 0.8 # split by source track within each class
