@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ENRCnr_objects_2DDMC-cluster-acc
+#SBATCH --job-name=ENRCnr_objects_2multiview-cluster-acc
 #SBATCH --array=0-2
 #SBATCH --partition=NvidiaAll
 #SBATCH --nodes=1
@@ -8,8 +8,8 @@
 #SBATCH --time=02:30:00
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
 # pathchange
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/nr_objects/config2/DDMC/slurm-ENRCnr_objects_2DDMC-cluster-acc-%A_%a.out
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/nr_objects/config2/DDMC/slurm-ENRCnr_objects_2DDMC-cluster-acc-%A_%a.err
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/nr_objects/config2/multiview/slurm-ENRCnr_objects_2multiview-cluster-acc-%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/nr_objects/config2/multiview/slurm-ENRCnr_objects_2multiview-cluster-acc-%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
@@ -22,7 +22,7 @@ cd "$PROJECT_DIR"
 export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 export PYTHONPATH="$PWD:$PWD/evaluation${PYTHONPATH:+:$PYTHONPATH}"
-RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/nr_objects/config2/DDMC/}"  # pathchange
+RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/nr_objects/config2/multiview/}"  # pathchange
 
 # 默认按 seed 查找 run-*/files/save_dict.pt。同一 seed 有多个模型时请显式传入路径。
 # sbatch --array=0-2 SCRIPT MODEL0 MODEL1 MODEL2
@@ -36,7 +36,7 @@ if (( $# > 0 )); then
     MODEL_PATH="${MODEL_PATHS[$TASK_ID]}"
 else
     MODEL_PATH="$("$PYTHON" shell_scripts/find_multiview_checkpoint.py \
-        "wandb/ENRC/nr_objects/run-ENRCnr_objects-DDMC/config2/wandb" "$TASK_ID")"  # pathchange
+        "wandb/ENRC/nr_objects/run-ENRCnr_objects-multiview/config2/wandb" "$TASK_ID")"  # pathchange
 fi
 if [[ ! -f "$MODEL_PATH" ]]; then
     echo "Missing checkpoint: $MODEL_PATH" >&2

@@ -9,7 +9,7 @@ def find_checkpoint(root, seed):
     """
     用例：
     python shell_scripts/find_multiview_checkpoint.py \
-    wandb/run-ENRCgtsrb-DDMC/wandb 1
+    wandb/ENRC/gtsrb/run-ENRCgtsrb-multiview/wandb 1
 
     查找 GTSRB 的 seed 1 模型
     """

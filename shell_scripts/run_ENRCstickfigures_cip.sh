@@ -8,8 +8,8 @@
 #SBATCH --time=08:00:00
 # pathchange
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCstickfigures-DDMC_%A_%a.out
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCstickfigures-DDMC_%A_%a.err
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCstickfigures-multiview_%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCstickfigures-multiview_%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
@@ -21,7 +21,7 @@ export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 
 # W&B 的运行、日志和模型保存在此目录下的 wandb/run-.../files 中。
-export WANDB_DIR="$PROJECT_DIR/wandb/ENRC/stickfigures/run-ENRCstickfigures-DDMC" # pathchange
+export WANDB_DIR="$PROJECT_DIR/wandb/ENRC/stickfigures/run-ENRCstickfigures-multiview" # pathchange
 mkdir -p "$WANDB_DIR"
 # Slurm 在脚本开始前打开日志；提交前需先创建 $PROJECT_DIR/logs。
 
@@ -30,7 +30,7 @@ SEED="${SEEDS[$SLURM_ARRAY_TASK_ID]}"
 
 if [[ -f "$PROJECT_DIR/notify/notify.sh" ]]; then
     source "$PROJECT_DIR/notify/notify.sh"
-    setup_training_notifications "$SEED" "slurm-ENRCstickfigures-DDMC_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
+    setup_training_notifications "$SEED" "slurm-ENRCstickfigures-multiview_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
 fi
 echo "Training Stickfigures with seed ${SEED}."
 
