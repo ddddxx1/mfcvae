@@ -32,6 +32,8 @@ def train():
     else:
         from boilr.nn.init import data_dependent_init
     from mfcvae import MFCVAE
+    # 多视图选项的默认值和读取函数，训练、模型加载共用同一套规则。
+    from multiview import MULTIVIEW_DEFAULTS, multiview_model_kwargs
 
     torch.backends.cudnn.benchmark = True  # for potential speedup, see https://www.reddit.com/r/MachineLearning/comments/kvs1ex/d_here_are_17_ways_of_making_pytorch_training/ (6.)
 
@@ -76,6 +78,16 @@ def train():
                         help="Use a color-only decoder driven by z1 or its hard cluster assignment")
 
     # model
+    # 新增的命令行选项：不传开关时默认关闭，显式传 true/false 可与原版对比。
+    # mix_weight 是混合图中原图的比例；brightness/contrast 是两种增强的变化强度。
+    parser.add_argument('--multiview_enabled', type=str2bool, nargs='?', const=True,
+                        default=False, help='Enable original/photometric/blur views with shared-encoder feature averaging')
+    parser.add_argument('--multiview_mix_weight', type=float, default=0.7,
+                        help='Original-image fraction in mixed views, in [0,1]')
+    parser.add_argument('--multiview_brightness', type=float, default=0.15,
+                        help='Relative brightness augmentation strength, in [0,1]')
+    parser.add_argument('--multiview_contrast', type=float, default=0.15,
+                        help='Relative contrast augmentation strength, in [0,1]')
     parser.add_argument('--J_n_mixtures', type=int, default=2, metavar='N', help='J - number of clusterings/facets/mixtures')
     parser.add_argument('--z_j_dim_list', type=list, default=[5, 5], metavar='N',
                         help='dimension of each z_j variable')
@@ -201,6 +213,11 @@ def train():
         argument == '--seed' or argument.startswith('--seed=')
         for argument in sys.argv[1:]
     ) else None
+    # 先记住用户在命令行明确填写的多视图选项。
+    # 后面的 YAML 读取会替换 args，若不单独保留，命令行开关就可能被配置文件覆盖。
+    cli_multiview = {name: getattr(args, name) for name in MULTIVIEW_DEFAULTS
+                     if any(argument == '--' + name or argument.startswith('--' + name + '=')
+                            for argument in sys.argv[1:])}
     print("args not parsed in train: ", unknown)
 
    # load config dictionary instead
@@ -244,6 +261,10 @@ def train():
     # user-requested seed cannot silently be replaced by the YAML value.
     if cli_seed is not None:
         args.seed = cli_seed
+    # YAML 和 W&B 实验配置读取完后再合并：命令行明确指定的值优先，
+    # 其次使用配置中的值；旧配置缺少这些字段时，补上默认值（总开关关闭）。
+    for name, default in MULTIVIEW_DEFAULTS.items():
+        setattr(args, name, cli_multiview.get(name, getattr(args, name, default)))
 
     # sweep configs updating args configs
     if 'z_dim' in wandb.config.keys():
@@ -570,7 +591,9 @@ def train():
                         do_progressive_training=args.do_progressive_training,
                         n_epochs_per_progressive_step=args.n_epochs_per_progressive_step, n_batches_fade_in=args.n_batches_fade_in, gamma_kl_z_pretrain=args.gamma_kl_z_pretrain, gamma_kl_c_pretrain=args.gamma_kl_c_pretrain,
                         activation=args.activation, do_fc_batch_norm=args.do_fc_batch_norm,
-                        gtsrb_color_decoder=color_decoder)
+                        gtsrb_color_decoder=color_decoder,
+                        # 把合并后的开关和增强强度交给模型，随后也会随 args 保存到模型文件。
+                        **multiview_model_kwargs(args))
 
     print("Initialize model randomly (from scratch)...")
     mfcvae.initialize_fc_layers()

@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ENRCstickfigures-cluster-acc
+#SBATCH --job-name=ENRCstickfiguresDDMC-cluster-acc
 #SBATCH --array=0-2
 #SBATCH --partition=NvidiaAll
 #SBATCH --nodes=1
@@ -8,8 +8,8 @@
 #SBATCH --time=02:30:00
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
 # pathchange
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/stickfigures/slurm-ENRCstickfigures-cluster-acc-%A_%a.out
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/stickfigures/slurm-ENRCstickfigures-cluster-acc-%A_%a.err
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/stickfigures/DDMC/slurm-ENRCstickfiguresDDMC-cluster-acc-%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/cluster_accuracy/stickfigures/DDMC/slurm-ENRCstickfiguresDDMC-cluster-acc-%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
@@ -22,27 +22,22 @@ cd "$PROJECT_DIR"
 export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 export PYTHONPATH="$PWD:$PWD/evaluation${PYTHONPATH:+:$PYTHONPATH}"
-source "$PROJECT_DIR/notify/notify.sh"
-RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/stickfigures}"  # pathchange
+RESULTS_DIR="${RESULTS_DIR:-$PWD/results/ENRC/stickfigures/DDMC/}"  # pathchange
 
-# 每个数组任务一个模型。编辑此列表，或在脚本后传递模型路径。
-# 单个：sbatch --array=0 SCRIPT [MODEL_PATH]
-# 多个：sbatch --array=0-2 SCRIPT MODEL0 MODEL1 MODEL2
-# 下列 checkpoint 已在 CIP 核对，依次对应 seed 0、1、2。
-MODEL_PATHS=( # pathchange
-    "wandb/run-ENRCstickfigures-main-v1/run-20261203_115422-0117euec/files/save_dict.pt"
-    "wandb/run-ENRCstickfigures-main-v1/run-20261203_115812-shdeem66/files/save_dict.pt"
-    "wandb/run-ENRCstickfigures-main-v1/run-20261203_115420-9btalgk4/files/save_dict.pt"
-)
+# 默认按 seed 查找 run-*/files/save_dict.pt。同一 seed 有多个模型时请显式传入路径。
+# sbatch --array=0-2 SCRIPT MODEL0 MODEL1 MODEL2
+TASK_ID="${SLURM_ARRAY_TASK_ID:-0}"
 if (( $# > 0 )); then
     MODEL_PATHS=("$@")
+    if (( TASK_ID < 0 || TASK_ID >= $# )); then
+        echo "No model for array task $TASK_ID; adjust --array to match MODEL_PATHS." >&2
+        exit 1
+    fi
+    MODEL_PATH="${MODEL_PATHS[$TASK_ID]}"
+else
+    MODEL_PATH="$("$PYTHON" shell_scripts/find_multiview_checkpoint.py \
+        "wandb/ENRC/stickfigures/run-ENRCstickfigures-DDMC/wandb" "$TASK_ID")"  # pathchange
 fi
-TASK_ID="${SLURM_ARRAY_TASK_ID:-0}"
-if (( TASK_ID < 0 || TASK_ID >= ${#MODEL_PATHS[@]} )); then
-    echo "No model for array task $TASK_ID; adjust --array to match MODEL_PATHS." >&2
-    exit 1
-fi
-MODEL_PATH="${MODEL_PATHS[$TASK_ID]}"
 if [[ ! -f "$MODEL_PATH" ]]; then
     echo "Missing checkpoint: $MODEL_PATH" >&2
     exit 1
@@ -52,9 +47,10 @@ fi
 # 从 PROJECT_DIR 运行，以正确解析 checkpoint 中的相对数据路径。
 mkdir -p "$RESULTS_DIR"
 
-send_bark "集群任务开始 🔛" \
-    "任务: ${SLURM_JOB_NAME:-Stickfigures评估}，子任务: ${TASK_ID}，模型: $MODEL_PATH" \
-    || echo "开始通知发送失败" >&2
+if [[ -f "$PROJECT_DIR/notify/notify.sh" ]]; then
+    source "$PROJECT_DIR/notify/notify.sh"
+    setup_evaluation_notifications "${SLURM_JOB_NAME:-Stickfigures评估}" "$TASK_ID" "$MODEL_PATH" "$RESULTS_DIR"
+fi
 "$PYTHON" -u evaluation/evaluate_stickfigures_cluster_accuracy.py \
     --model_path "$MODEL_PATH" \
     --data_file "$PROJECT_DIR/data/enrc_data/stickfigures/stickfigures_3sub.data" \
@@ -63,7 +59,3 @@ send_bark "集群任务开始 🔛" \
     --device cuda:0 \
     --batch_size 500 \
     --split test
-
-send_bark "集群任务完成 🎉" \
-    "任务: ${SLURM_JOB_NAME:-Stickfigures评估}，子任务: $TASK_ID 已完成！结果: ${RESULTS_DIR}，模型: $MODEL_PATH" \
-    || echo "完成通知发送失败" >&2

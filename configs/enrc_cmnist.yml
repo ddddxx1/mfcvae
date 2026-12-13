@@ -13,6 +13,13 @@ dataset: fast_cmnist
 dataset_on_gpu: true
 cmnist_image_size: 56
 cmnist_train_frac: 0.8333333333 # 50,000 train, 10,000 test
+# 多视图：让编码器同时观察原图和两张轻微变化的图；重建时的标准答案仍是原图。
+# 三个视图共用编码器，并对同一样本的特征取平均；不改变左右数字的位置。
+multiview_enabled: false # false 使用原版；true 开启。命令行 --multiview_enabled true 可覆盖这里。
+multiview_mix_weight: 0.7 # 每张混合图 = 70% 原图 + 30% 增强图；越接近 1，增强越弱。
+multiview_brightness: 0.15 # 训练时亮度系数随机取 0.85～1.15；测试时固定为 1.15。
+multiview_contrast: 0.15 # 训练时对比度系数随机取 0.85～1.15；测试时固定为 0.85。
+# 另一个增强视图使用固定的 3×3 平均模糊；混合比例和强度均为固定配置，不参与学习。
 dec_backbone_dims:
 - 500
 - 500
@@ -55,7 +62,7 @@ enc_rung_n_hidden:
 encode_layer_dims:
 - 500
 - 2000
-eval_batch_size: 500
+eval_batch_size: 100
 facet_to_fix_pi_p_c: all
 factors_label_list:
 - left_digit

@@ -38,6 +38,65 @@ the training script and other network related operations are using *PyTorch*.
 
 **[Click here for training runs reproducing our main results (Weights&Biases)](https://wandb.ai/clustering/mfcvae)**.
 
+## 可选的多视图编码前端（CMNIST 对照实验）
+
+“编码器”（encoder）把图片转换成数字特征，模型再利用这些特征进行聚类和重建。
+这里新增的“多视图前端”，就是在编码器之前为同一张图片准备几个略有不同的版本，
+让编码器综合观察它们，而不是只看一次原图。
+
+这个功能默认关闭。旧配置或旧模型文件没有新增字段时，也会自动使用原版路径。
+打开后，每张图片生成三个视图：
+
+1. 原图：保留全部原始信息。
+2. 亮度/对比度混合图：轻微调整亮度和对比度，再与它自己的原图混合。
+3. 模糊混合图：用周围 3×3 个像素的平均值轻微模糊，再与它自己的原图混合。
+
+混合公式为 `混合图 = multiview_mix_weight × 原图 + (1 - multiview_mix_weight) × 增强图`。
+默认比例 0.7 表示保留 70% 原图、加入 30% 增强图；不会混入其他样本。
+
+三个视图拼成一个更大的批次，通过同一个编码器，共享网络参数。
+编码器为每个 facet（聚类角度，例如“左边数字”和“右边数字”）分别输出特征；
+再对同一样本的三个视图特征取平均，送入原来的均值和方差预测层。
+这里没有强制指定哪个视图对应哪个 facet，也不保证模型自动学会左右分工。
+
+**重建的标准答案始终是原图。** 解码器、混合高斯聚类先验和原来的训练损失均沿用原实现。
+本次只借鉴 DDMC 的多视图思路，没有接入完整 DDMC 的额外 VAE 或独立性、聚类损失。
+
+使用相同配置和随机种子比较：
+
+```bash
+# 原版：关闭前端
+python train.py --config_args_path configs/enrc_cmnist.yml --seed 0 --multiview_enabled false
+# 多视图版本：开启前端
+python train.py --config_args_path configs/enrc_cmnist.yml --seed 0 --multiview_enabled true
+```
+
+全连接版本把路径替换为 `configs/enrc_cmnist_fc.yml` 即可。
+命令行明确填写的多视图选项优先于 YAML 和 W&B 实验配置。也可以直接编辑 YAML：
+
+```yaml
+multiview_enabled: true # 总开关：false 为原版，true 为多视图
+multiview_mix_weight: 0.7 # 混合图里原图的比例；越大，增强越弱
+multiview_brightness: 0.15 # 亮度变化强度
+multiview_contrast: 0.15 # 对比度变化强度
+```
+
+比例与两种强度都应在 `[0, 1]` 内，由配置固定，不参与学习。
+`multiview_mix_weight: 1` 会直接走原图单视图路径。
+默认强度 0.15 表示训练时每张图独立抽取 0.85～1.15 的亮度和对比度系数。
+评估时不再随机抽取：亮度系数固定为 1.15，对比度系数固定为 0.85，模糊也固定，
+因此同一模型在评估模式下对同一输入的编码结果可以重复得到。
+
+前端不裁剪、不翻转、不旋转、不改变色相，以保留 CMNIST 左右数字的位置和含义。
+输入像素应已缩放到 `[0, 1]`，可以是 `[图片数, 通道数, 高, 宽]`，
+也可以是拉平的 `[图片数, 像素值总数]`；目前支持方形灰度图和 RGB 彩色图。
+
+功能统一接在 `MFCVAE.encode()`，所以 GMM（高斯混合模型）初始化、训练和评估都经过该入口。
+开关与增强强度随模型配置一起保存，`load_model_from_save_dict()` 会恢复它们。
+没有新增可学习参数，但编码器每批处理的图片数变为三倍，会增加计算量和中间结果的显存占用。
+显存不足时，需要在配置里减小训练批大小 `batch_size` 或评估批大小 `eval_batch_size`。
+比较效果时应使用相同数据划分和多个相同随机种子，同时查看聚类指标和重建质量。
+
 ## Installation
 
 ### Anaconda environment

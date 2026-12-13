@@ -1,5 +1,7 @@
 
 from mfcvae import MFCVAE
+# 与训练时共用配置读取规则，避免加载模型后使用另一套增强设置。
+from multiview import multiview_model_kwargs
 import torch
 from torchvision.datasets import MNIST, SVHN
 from datasets import Fast_3DShapes
@@ -156,7 +158,10 @@ def load_model_from_save_dict(save_dict_path, map_location='cuda:0', stickfigure
                     do_progressive_training=args.do_progressive_training,
                     activation=args.activation if 'activation' in (vars(args)).keys() else 'relu',
                     do_fc_batch_norm=args.do_fc_batch_norm,
-                    gtsrb_color_decoder=getattr(args, 'gtsrb_color_decoder', None))
+                    gtsrb_color_decoder=getattr(args, 'gtsrb_color_decoder', None),
+                    # 从保存的 args 恢复多视图设置；旧模型没有这些字段时自动关闭。
+                    # 先按原训练设置构建模型，再在下面载入保存的网络权重。
+                    **multiview_model_kwargs(args))
 
     mfcvae.load_state_dict(state_dict)
 

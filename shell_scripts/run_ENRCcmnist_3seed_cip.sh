@@ -5,49 +5,41 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --exclusive
-#SBATCH --time=02:00:00
-# pathchange
+#SBATCH --time=08:00:00
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
 # pathchange
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCcmnist_%A_%a.out
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCcmnist-DDMC_%A_%a.out
 # pathchange
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCcmnist_%A_%a.err
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCcmnist-DDMC_%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
 
-PROJECT_DIR="/home/d/dongxu/projects/mfcvae" # pathchange
-PYTHON="/home/d/dongxu/venvs/mfcvae/bin/python" # pathchange
+PROJECT_DIR="/home/d/dongxu/projects/mfcvae"
+PYTHON="/home/d/dongxu/venvs/mfcvae/bin/python"
 cd "$PROJECT_DIR"
 export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 
 # W&B 的运行、日志和模型保存在此目录下的 wandb/run-.../files 中。
-export WANDB_DIR="$PROJECT_DIR/wandb/run-ENRCcmnist-main-v1" # pathchange
+export WANDB_DIR="$PROJECT_DIR/wandb/run-ENRCcmnist-DDMC" # pathchange
 mkdir -p "$WANDB_DIR"
 # Slurm 在脚本开始前打开日志；提交前需先创建 $PROJECT_DIR/logs。
-
-# 通知失败不影响训练；隔离 notify.sh 的 ERR trap。
-notify() (
-    [[ -f "$PROJECT_DIR/notify/notify.sh" ]] || exit 0
-    source "$PROJECT_DIR/notify/notify.sh"
-    trap - ERR
-    send_bark "$@" || echo "通知发送失败" >&2
-)
 
 SEEDS=(0 1 2)
 SEED="${SEEDS[$SLURM_ARRAY_TASK_ID]}"
 
-notify "集群任务开始 🔛" \
-    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED}"
+if [[ -f "$PROJECT_DIR/notify/notify.sh" ]]; then
+    source "$PROJECT_DIR/notify/notify.sh"
+    setup_training_notifications "$SEED" "slurm-ENRCcmnist-DDMC_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
+fi
 echo "Training C-MNIST with seed ${SEED}."
 
 # 默认使用 C-MNIST 配置；提交时追加的参数可以覆盖默认值。
 # pathchange: train.py 和配置文件均相对于项目根目录。
 "$PYTHON" -u train.py \
     --config_args_path configs/enrc_cmnist.yml \
+    --multiview_enabled true \
     --seed "$SEED" "$@"
 
-LOG_FILE="slurm-ENRCcmnist_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
-notify "集群任务完成 🎉" \
-    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED} 已成功跑完！日志: ${LOG_FILE}"
+# todo: 当前实现仅借鉴了 DDMC 的粗粒度解耦思想，在 MFCVAE 的 Encoder 前引入多视图数据增强与混合机制，尚未完整实现 DDMC 的可学习混合权重、HSIC 独立性约束、细粒度解耦及 EM 聚类优化机制。
