@@ -92,7 +92,7 @@ class MFCVAE(nn.Module):
         self.activation = activation
         self.do_fc_batch_norm = do_fc_batch_norm
         self.gtsrb_color_decoder = gtsrb_color_decoder
-        # 开关打开才创建前端；关闭时设为 None，编码时直接走原来的路径。
+        # 开关打开才创建multiview frontend；关闭时设为 None，编码时直接走原来的路径。
         # 前端没有额外可学习参数，原来的聚类先验和解码器无需改变。
         self.multiview_frontend = (MultiViewFrontend(
             in_dim, multiview_mix_weight, multiview_brightness, multiview_contrast
