@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ENRCgtsrb-training
+#SBATCH --job-name=ENRCgtsrb-DDMC-training
 #SBATCH --array=0-2
 #SBATCH --partition=NvidiaAll
 #SBATCH --nodes=1
@@ -8,8 +8,8 @@
 #SBATCH --time=02:00:00
 #SBATCH --chdir=/home/d/dongxu/projects/mfcvae
 # pathchange
-#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCgtsrb_%A_%a.out
-#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/slurm-ENRCgtsrb_%A_%a.err
+#SBATCH --output=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCgtsrb-DDMC_%A_%a.out
+#SBATCH --error=/home/d/dongxu/projects/mfcvae/logs/sbatch/slurm-ENRCgtsrb-DDMC_%A_%a.err
 #SBATCH --export=ALL,TMPDIR=/tmp
 
 set -euo pipefail
@@ -20,23 +20,16 @@ cd "$PROJECT_DIR"
 export MPLBACKEND=Agg
 export BARK_PYTHON="$PYTHON"
 
-# W&B 的运行、日志和模型保存在此目录下的 wandb/run-.../files 中。
-export WANDB_DIR="$PROJECT_DIR/wandb/run-ENRCgtsrb-main-v1" # pathchange
+export WANDB_DIR="$PROJECT_DIR/wandb/ENRC/gtsrb/run-ENRCgtsrb-DDMC" # pathchange
 mkdir -p "$WANDB_DIR"
 
-# 通知失败不影响训练；隔离 notify.sh 的 ERR trap。
-notify() (
-    [[ -f "$PROJECT_DIR/notify/notify.sh" ]] || exit 0
+SEED="$SLURM_ARRAY_TASK_ID"
+if [[ -f "$PROJECT_DIR/notify/notify.sh" ]]; then
     source "$PROJECT_DIR/notify/notify.sh"
-    trap - ERR
-    send_bark "$@" || echo "通知发送失败" >&2
-)
+    setup_training_notifications "$SEED" \
+        "$PROJECT_DIR/logs/sbatch/slurm-ENRCgtsrb-DDMC_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
+fi
 
-SEEDS=(0 1 2)
-SEED="${SEEDS[$SLURM_ARRAY_TASK_ID]}"
-
-notify "集群任务开始 🔛" \
-    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED}"
 echo "Training GTSRB with seed ${SEED}."
 
 # 默认不再使用针对gtsrb单独优化的 gtsrb_color_decoder 和 ROI 方法。
@@ -44,7 +37,3 @@ echo "Training GTSRB with seed ${SEED}."
     --config_args_path configs/enrc_gtsrb.yml \
     --seed "$SEED" \
     --ROI false "$@"
-
-LOG_FILE="slurm-ENRCgtsrb_${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID}.out"
-notify "集群任务完成 🎉" \
-    "任务: ${SLURM_JOB_NAME}，任务 ID: ${SLURM_JOB_ID}，子任务: ${SLURM_ARRAY_TASK_ID}，Seed: ${SEED} 已成功跑完！日志: ${LOG_FILE}"
